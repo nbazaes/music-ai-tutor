@@ -1,0 +1,10 @@
+.venv/
+.cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.egg-info/
+*.analysis.json
+salida*.json
+demix/
+.env
