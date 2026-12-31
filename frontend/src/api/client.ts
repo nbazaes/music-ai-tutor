@@ -2,14 +2,19 @@ import type {
   AnalysisProfile,
   ChatRequest,
   ChordBackend,
+  CompositionProject,
   ConnectionConfig,
+  CreateProjectRequest,
+  GeneralChatRequest,
   HealthResponse,
   JobStatus,
   PublicSettings,
   SettingsUpdate,
   SongAnalysis,
+  SongCategory,
   SongSummary,
   TutorResponse,
+  UpdateSongMetaRequest,
 } from "./types";
 
 const RAW_LOCAL_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
@@ -137,6 +142,8 @@ export function uploadSong(
     chordBackend?: ChordBackend;
     overrideKey?: string | null;
     profile?: AnalysisProfile;
+    category?: SongCategory;
+    projectId?: string | null;
   },
 ): Promise<JobStatus> {
   const formData = new FormData();
@@ -150,10 +157,48 @@ export function uploadSong(
   if (options?.profile) {
     formData.append("profile", options.profile);
   }
+  if (options?.category) {
+    formData.append("category", options.category);
+  }
+  if (options?.projectId) {
+    formData.append("project_id", options.projectId);
+  }
   return requestJson<JobStatus>("/songs", {
     method: "POST",
     body: formData,
   });
+}
+
+export function updateSongMeta(
+  songId: string,
+  payload: UpdateSongMetaRequest,
+): Promise<SongSummary> {
+  return requestJson<SongSummary>(`/songs/${encodeURIComponent(songId)}/meta`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listProjects(): Promise<CompositionProject[]> {
+  return requestJson<CompositionProject[]>("/projects");
+}
+
+export function createProject(payload: CreateProjectRequest): Promise<CompositionProject> {
+  return requestJson<CompositionProject>("/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  const response = await fetch(`${getApiV1()}/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok && response.status !== 204) {
+    throw new ApiError(response.status, `No se pudo eliminar el proyecto (${response.status})`);
+  }
 }
 
 export function getSongStatus(songId: string): Promise<JobStatus> {
@@ -203,4 +248,97 @@ export function sendChatMessage(songId: string, payload: ChatRequest): Promise<T
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export function sendGeneralChatMessage(payload: GeneralChatRequest): Promise<TutorResponse> {
+  return requestJson<TutorResponse>("/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function streamSsePost(
+  path: string,
+  payload: unknown,
+  onDelta: (text: string) => void,
+): Promise<void> {
+  const response = await fetch(`${getApiV1()}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    let detail = `Error HTTP ${response.status} (${response.statusText || "solicitud fallida"})`;
+    try {
+      const parsed = (await response.json()) as { detail?: unknown };
+      if (typeof parsed?.detail === "string") detail = parsed.detail;
+    } catch {
+      // keep default detail
+    }
+    throw new ApiError(response.status, detail);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new ApiError(502, "El navegador no soporta streaming de respuesta.");
+  }
+
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith("data:")) return;
+    const jsonStr = line.slice(5).trim();
+    if (!jsonStr) return;
+    let evt: { type?: string; text?: string; detail?: string };
+    try {
+      evt = JSON.parse(jsonStr) as { type?: string; text?: string; detail?: string };
+    } catch {
+      return;
+    }
+    if (evt.type === "delta" && typeof evt.text === "string" && evt.text) {
+      onDelta(evt.text);
+    } else if (evt.type === "error") {
+      throw new ApiError(502, evt.detail || "Error durante el streaming de la IA.");
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const line of buffer.split(/\r?\n/)) {
+      processLine(line);
+    }
+  }
+}
+
+export function streamChatMessage(
+  songId: string,
+  payload: ChatRequest,
+  onDelta: (text: string) => void,
+): Promise<void> {
+  return streamSsePost(`/songs/${encodeURIComponent(songId)}/chat/stream`, payload, onDelta);
+}
+
+export function streamGeneralChatMessage(
+  payload: GeneralChatRequest,
+  onDelta: (text: string) => void,
+): Promise<void> {
+  return streamSsePost("/chat/stream", payload, onDelta);
 }

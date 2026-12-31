@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { Music2, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  createProject,
+  deleteProject,
   deleteSong,
   getConnectionConfig,
   getHealth,
@@ -9,36 +10,48 @@ import {
   getSongAnalysis,
   getSongAudioUrl,
   getSongStatus,
+  listProjects,
   listSongs,
-  sendChatMessage,
   setConnectionConfig,
+  streamChatMessage,
+  streamGeneralChatMessage,
   updateBarChord,
   updateSongKey,
+  updateSongMeta,
   uploadSong,
 } from "./api/client";
 import type {
   BarAnalysis,
   ChatMessage,
+  CompositionProject,
   ConnectionConfig,
+  CreateProjectRequest,
   HealthResponse,
   PublicSettings,
   SongAnalysis,
+  SongCategory,
   SongSummary,
   UiChatMessage,
+  UpdateSongMetaRequest,
 } from "./api/types";
 import { AudioPlayerBar, type SelectionBounds } from "./components/AudioPlayerBar";
 import { BarDetailDrawer } from "./components/BarDetailDrawer";
 import { BarGrid } from "./components/BarGrid";
+import { EntryMenu, type AppView } from "./components/EntryMenu";
+import { LibraryView } from "./components/LibraryView";
 import { SettingsModal } from "./components/SettingsModal";
+import { SoloTutorView } from "./components/SoloTutorView";
 import { SongMetaBar } from "./components/SongMetaBar";
 import { StatusBanner } from "./components/StatusBanner";
 import { TopBar } from "./components/TopBar";
 import { TutorChat } from "./components/TutorChat";
+import { UploadView } from "./components/UploadView";
 import { useI18n } from "./i18n/I18nContext";
 
 export function App() {
   const { locale, t } = useI18n();
 
+  const [view, setView] = useState<AppView>("menu");
   const [connection, setConnection] = useState<ConnectionConfig>(() => getConnectionConfig());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -47,6 +60,7 @@ export function App() {
   const [healthError, setHealthError] = useState(false);
 
   const [songs, setSongs] = useState<SongSummary[]>([]);
+  const [projects, setProjects] = useState<CompositionProject[]>([]);
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<SongAnalysis | null>(null);
 
@@ -63,6 +77,11 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<UiChatMessage[]>([]);
   const [chatSending, setChatSending] = useState(false);
 
+  const [soloChatMessages, setSoloChatMessages] = useState<UiChatMessage[]>([]);
+  const [soloChatSending, setSoloChatSending] = useState(false);
+  const [soloProjectId, setSoloProjectId] = useState<string | null>(null);
+  const [soloIncludeOwnSongs, setSoloIncludeOwnSongs] = useState(true);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -75,10 +94,14 @@ export function App() {
 
   const refreshSongs = useCallback(async () => {
     try {
-      const data = await listSongs();
-      setSongs(data);
+      const [songData, projectData] = await Promise.all([
+        listSongs(),
+        listProjects().catch(() => [] as CompositionProject[]),
+      ]);
+      setSongs(songData);
+      setProjects(projectData);
     } catch {
-      // ignore if backend is unreachable; Settings popover shows status
+      // ignore if backend is unreachable; Settings shows status
     }
   }, []);
 
@@ -113,6 +136,7 @@ export function App() {
       setSongs([]);
       setChatMessages([]);
       setStatusMessage(null);
+      setView((prev) => (prev === "studio" ? "menu" : prev));
     },
     [stopPolling],
   );
@@ -192,6 +216,7 @@ export function App() {
         setAnalysis(data);
         setStatusMessage(null);
         setStatusIsError(false);
+        setView("studio");
       } catch (err) {
         setAnalysis(null);
         if (err instanceof ApiError && err.status === 404) {
@@ -208,12 +233,22 @@ export function App() {
   );
 
   const handleUploadFile = useCallback(
-    async (file: File) => {
+    async (
+      file: File,
+      options?: {
+        overrideKey?: string | null;
+        category?: SongCategory;
+        projectId?: string | null;
+      },
+    ) => {
       setStatusMessage(t.uploadingFile(file.name));
       setStatusIsError(false);
       try {
         const job = await uploadSong(file, {
           profile: settings?.analysis_profile,
+          overrideKey: options?.overrideKey || undefined,
+          category: options?.category,
+          projectId: options?.projectId,
         });
         await refreshSongs();
         setSelectedSongId(job.song_id);
@@ -234,6 +269,46 @@ export function App() {
     [loadSong, pollStatus, refreshSongs, settings?.analysis_profile, t],
   );
 
+  const handleUpdateSongMeta = useCallback(
+    async (songId: string, payload: UpdateSongMetaRequest) => {
+      try {
+        await updateSongMeta(songId, payload);
+        await refreshSongs();
+      } catch (err) {
+        setStatusMessage(err instanceof Error ? err.message : t.saveKeyError);
+        setStatusIsError(true);
+      }
+    },
+    [refreshSongs, t.saveKeyError],
+  );
+
+  const handleCreateProject = useCallback(
+    async (payload: CreateProjectRequest) => {
+      try {
+        await createProject(payload);
+        await refreshSongs();
+      } catch (err) {
+        setStatusMessage(err instanceof Error ? err.message : t.saveKeyError);
+        setStatusIsError(true);
+      }
+    },
+    [refreshSongs, t.saveKeyError],
+  );
+
+  const handleDeleteProject = useCallback(
+    async (projectId: string) => {
+      try {
+        await deleteProject(projectId);
+        if (soloProjectId === projectId) setSoloProjectId(null);
+        await refreshSongs();
+      } catch (err) {
+        setStatusMessage(err instanceof Error ? err.message : t.deleteError);
+        setStatusIsError(true);
+      }
+    },
+    [refreshSongs, soloProjectId, t.deleteError],
+  );
+
   const handleDeleteSong = useCallback(
     async (songId: string) => {
       try {
@@ -248,6 +323,7 @@ export function App() {
           setLoopActive(false);
           setPlayingBar(null);
           setChatMessages([]);
+          setView((prev) => (prev === "studio" ? "library" : prev));
         }
         await refreshSongs();
       } catch (err) {
@@ -368,14 +444,31 @@ export function App() {
       setChatMessages((prev) => [...prev, { role: "user", content: question }]);
       setChatSending(true);
 
+      let startedStreaming = false;
       try {
-        const response = await sendChatMessage(selectedSongId, {
-          question,
-          start_bar: startBar,
-          end_bar: endBar,
-          history: priorHistory,
-        });
-        setChatMessages((prev) => [...prev, { role: "model", content: response.answer }]);
+        await streamChatMessage(
+          selectedSongId,
+          {
+            question,
+            start_bar: startBar,
+            end_bar: endBar,
+            history: priorHistory,
+          },
+          (chunk) => {
+            if (!startedStreaming) {
+              startedStreaming = true;
+              setChatMessages((prev) => [...prev, { role: "model", content: chunk }]);
+            } else {
+              setChatMessages((prev) =>
+                prev.map((msg, idx) =>
+                  idx === prev.length - 1
+                    ? { ...msg, content: msg.content + chunk }
+                    : msg,
+                ),
+              );
+            }
+          },
+        );
       } catch (err) {
         const detail = err instanceof ApiError ? err.detail : t.chatNetworkError;
         setChatMessages((prev) => [...prev, { role: "error", content: detail }]);
@@ -384,6 +477,50 @@ export function App() {
       }
     },
     [chatMessages, endBar, selectedSongId, startBar, t.chatNetworkError],
+  );
+
+  const handleSendSoloChat = useCallback(
+    async (question: string) => {
+      if (!question.trim()) return;
+      const priorHistory: ChatMessage[] = soloChatMessages
+        .filter((m): m is ChatMessage => m.role === "user" || m.role === "model")
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      setSoloChatMessages((prev) => [...prev, { role: "user", content: question }]);
+      setSoloChatSending(true);
+
+      let startedStreaming = false;
+      try {
+        await streamGeneralChatMessage(
+          {
+            question,
+            history: priorHistory,
+            project_id: soloProjectId,
+            include_own_songs: soloIncludeOwnSongs,
+          },
+          (chunk) => {
+            if (!startedStreaming) {
+              startedStreaming = true;
+              setSoloChatMessages((prev) => [...prev, { role: "model", content: chunk }]);
+            } else {
+              setSoloChatMessages((prev) =>
+                prev.map((msg, idx) =>
+                  idx === prev.length - 1
+                    ? { ...msg, content: msg.content + chunk }
+                    : msg,
+                ),
+              );
+            }
+          },
+        );
+      } catch (err) {
+        const detail = err instanceof ApiError ? err.detail : t.chatNetworkError;
+        setSoloChatMessages((prev) => [...prev, { role: "error", content: detail }]);
+      } finally {
+        setSoloChatSending(false);
+      }
+    },
+    [soloChatMessages, soloIncludeOwnSongs, soloProjectId, t.chatNetworkError],
   );
 
   const handleAskAboutBar = useCallback(
@@ -400,23 +537,17 @@ export function App() {
     [handleSendChat, locale],
   );
 
-  function handleEmptyUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (file) void handleUploadFile(file);
-    event.target.value = "";
-  }
-
   return (
     <div className="app-shell">
       <TopBar
-        songs={songs}
-        selectedSongId={selectedSongId}
+        activeView={view}
+        hasActiveSong={Boolean(analysis)}
+        songsCount={songs.length}
         health={health}
         healthError={healthError}
         connection={connection}
+        onNavigate={setView}
         onOpenSettings={() => setSettingsOpen(true)}
-        onSelectSong={(id) => void loadSong(id)}
-        onUploadFile={(file) => void handleUploadFile(file)}
       />
 
       <SettingsModal
@@ -436,88 +567,129 @@ export function App() {
 
       <StatusBanner message={statusMessage} isError={statusIsError} />
 
-      <main className="workspace">
-        <div className="studio-column">
-          {!analysis ? (
-            <section className="surface-card empty-studio">
-              <span className="empty-icon-wrap" aria-hidden="true">
-                <Music2 size={26} />
-              </span>
-              <h2>{t.emptyTitle}</h2>
-              <p>{t.emptyBody}</p>
-              <label className="btn-primary">
-                <Upload size={16} aria-hidden="true" />
-                <span>{t.emptyCta}</span>
-                <input
-                  type="file"
-                  accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.opus,audio/*"
-                  hidden
-                  onChange={handleEmptyUpload}
-                />
-              </label>
-              <span className="empty-hint">{t.emptyHint}</span>
-            </section>
-          ) : (
-            <>
-              <SongMetaBar
-                analysis={analysis}
-                startBar={startBar}
-                endBar={endBar}
-                playingBar={playingBar}
-                onChangeKey={(k) => void handleChangeKey(k)}
-                onSelectRange={handleSelectRange}
+      {view === "menu" && (
+        <main className="view-container">
+          <EntryMenu
+            songs={songs}
+            onNavigate={setView}
+            onOpenSong={(id) => void loadSong(id)}
+          />
+        </main>
+      )}
+
+      {view === "upload" && (
+        <main className="view-container">
+          <UploadView
+            analysisProfile={settings?.analysis_profile}
+            songsCount={songs.length}
+            projects={projects}
+            onUploadFile={(file, opts) => void handleUploadFile(file, opts)}
+            onGoToLibrary={() => setView("library")}
+          />
+        </main>
+      )}
+
+      {view === "library" && (
+        <main className="view-container">
+          <LibraryView
+            songs={songs}
+            projects={projects}
+            selectedSongId={selectedSongId}
+            onOpenSong={(id) => void loadSong(id)}
+            onDeleteSong={(id) => void handleDeleteSong(id)}
+            onUpdateSongMeta={handleUpdateSongMeta}
+            onCreateProject={handleCreateProject}
+            onDeleteProject={handleDeleteProject}
+            onGoToUpload={() => setView("upload")}
+          />
+        </main>
+      )}
+
+      {view === "tutor" && (
+        <main className="view-container">
+          <SoloTutorView
+            messages={soloChatMessages}
+            sending={soloChatSending}
+            projects={projects}
+            selectedProjectId={soloProjectId}
+            includeOwnSongs={soloIncludeOwnSongs}
+            ownSongsReadyCount={
+              songs.filter(
+                (s) =>
+                  s.category === "own" &&
+                  s.status === "ready" &&
+                  (!soloProjectId || s.project_id === soloProjectId),
+              ).length
+            }
+            onSelectProject={setSoloProjectId}
+            onToggleIncludeOwnSongs={setSoloIncludeOwnSongs}
+            onSend={handleSendSoloChat}
+            onReset={() => setSoloChatMessages([])}
+          />
+        </main>
+      )}
+
+      {view === "studio" && analysis && (
+        <main className="workspace">
+          <div className="studio-column">
+            <SongMetaBar
+              analysis={analysis}
+              startBar={startBar}
+              endBar={endBar}
+              playingBar={playingBar}
+              onChangeKey={(k) => void handleChangeKey(k)}
+              onSelectRange={handleSelectRange}
+            />
+
+            <BarGrid
+              bars={analysis.bars}
+              startBar={startBar}
+              endBar={endBar}
+              inspectedBar={inspectedBar}
+              playingBar={playingBar}
+              autoFollow={autoFollow}
+              onToggleAutoFollow={setAutoFollow}
+              onSelectBar={handleSelectBar}
+            />
+
+            {inspectedBarObj && (
+              <BarDetailDrawer
+                bar={inspectedBarObj}
+                fallbackBpm={analysis.bpm}
+                onClose={() => setInspectedBar(null)}
+                onSaveChord={handleSaveBarChord}
+                onAskAboutBar={handleAskAboutBar}
               />
+            )}
 
-              <BarGrid
-                bars={analysis.bars}
-                startBar={startBar}
-                endBar={endBar}
-                inspectedBar={inspectedBar}
-                playingBar={playingBar}
-                autoFollow={autoFollow}
-                onToggleAutoFollow={setAutoFollow}
-                onSelectBar={handleSelectBar}
-              />
+            <AudioPlayerBar
+              audioRef={audioRef}
+              audioUrl={getSongAudioUrl(analysis.song_id)}
+              durationHint={analysis.duration}
+              bars={analysis.bars}
+              startBar={startBar}
+              endBar={endBar}
+              playingBar={playingBar}
+              selectionBounds={selectionBounds}
+              loopActive={loopActive}
+              onTimeUpdate={handleTimeUpdate}
+              onToggleLoop={handleToggleLoop}
+              onClearSelection={handleClearSelection}
+              onJumpToBar={handleJumpToBar}
+            />
+          </div>
 
-              {inspectedBarObj && (
-                <BarDetailDrawer
-                  bar={inspectedBarObj}
-                  fallbackBpm={analysis.bpm}
-                  onClose={() => setInspectedBar(null)}
-                  onSaveChord={handleSaveBarChord}
-                  onAskAboutBar={handleAskAboutBar}
-                />
-              )}
-
-              <AudioPlayerBar
-                audioRef={audioRef}
-                audioUrl={getSongAudioUrl(analysis.song_id)}
-                durationHint={analysis.duration}
-                bars={analysis.bars}
-                startBar={startBar}
-                endBar={endBar}
-                playingBar={playingBar}
-                selectionBounds={selectionBounds}
-                loopActive={loopActive}
-                onTimeUpdate={handleTimeUpdate}
-                onToggleLoop={handleToggleLoop}
-                onClearSelection={handleClearSelection}
-                onJumpToBar={handleJumpToBar}
-              />
-            </>
-          )}
-        </div>
-
-        <TutorChat
-          analysis={analysis}
-          startBar={startBar}
-          endBar={endBar}
-          messages={chatMessages}
-          sending={chatSending}
-          onSend={handleSendChat}
-          onReset={() => setChatMessages([])}
-        />
-      </main>
+          <TutorChat
+            analysis={analysis}
+            startBar={startBar}
+            endBar={endBar}
+            messages={chatMessages}
+            sending={chatSending}
+            onSend={handleSendChat}
+            onReset={() => setChatMessages([])}
+          />
+        </main>
+      )}
     </div>
   );
 }

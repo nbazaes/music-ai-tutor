@@ -1,5 +1,6 @@
 export type ChordBackend = "cqt" | "chordino" | "auto";
 export type JobState = "queued" | "running" | "ready" | "error";
+export type SongCategory = "reference" | "own";
 export type AnalysisProfile = "fast" | "max";
 export type DeviceMode = "auto" | "cuda" | "cpu";
 export type ProcessingMode = "local" | "remote";
@@ -62,6 +63,29 @@ export interface HealthResponse {
   device?: DeviceMode;
   detected_device?: "cuda" | "cpu";
   gpu_name?: string | null;
+  storage_backend?: "local" | "mongodb";
+}
+
+export interface CompositionProject {
+  project_id: string;
+  name: string;
+  description: string;
+  goal: string;
+  target_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  description?: string;
+  goal?: string;
+  target_key?: string | null;
+}
+
+export interface UpdateSongMetaRequest {
+  category?: SongCategory;
+  project_id?: string | null;
 }
 
 export interface JobStatus {
@@ -70,6 +94,8 @@ export interface JobStatus {
   status: JobState;
   progress: string;
   error: string | null;
+  category: SongCategory;
+  project_id: string | null;
 }
 
 export interface SongSummary extends JobStatus {
@@ -180,6 +206,14 @@ export interface ChatRequest {
   end_bar?: number | null;
   history?: ChatMessage[];
   override_key?: string | null;
+}
+
+export interface GeneralChatRequest {
+  question: string;
+  history?: ChatMessage[];
+  project_id?: string | null;
+  include_own_songs?: boolean;
+  reference_song_ids?: string[];
 }
 
 export interface TutorResponse {

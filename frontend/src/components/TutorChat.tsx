@@ -37,6 +37,8 @@ export function TutorChat({
   }, [messages, sending]);
 
   const disabled = !analysis || sending;
+  const lastMsg = messages[messages.length - 1];
+  const isStreamingModel = sending && lastMsg?.role === "model";
 
   const contextLabel = !analysis
     ? t.tutorNoSong
@@ -128,26 +130,31 @@ export function TutorChat({
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
                       {msg.content}
                     </ReactMarkdown>
+                    {isStreamingModel && idx === messages.length - 1 && (
+                      <span className="streaming-cursor" aria-hidden="true" />
+                    )}
                   </div>
-                  <div className="msg-actions">
-                    <button
-                      type="button"
-                      className="msg-copy-btn"
-                      onClick={() => void handleCopy(msg.content, idx)}
-                    >
-                      {copiedIdx === idx ? (
-                        <>
-                          <Check size={13} aria-hidden="true" />
-                          <span>{t.copiedAnswer}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={13} aria-hidden="true" />
-                          <span>{t.copyAnswer}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {!(isStreamingModel && idx === messages.length - 1) && (
+                    <div className="msg-actions">
+                      <button
+                        type="button"
+                        className="msg-copy-btn"
+                        onClick={() => void handleCopy(msg.content, idx)}
+                      >
+                        {copiedIdx === idx ? (
+                          <>
+                            <Check size={13} aria-hidden="true" />
+                            <span>{t.copiedAnswer}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} aria-hidden="true" />
+                            <span>{t.copyAnswer}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -158,7 +165,7 @@ export function TutorChat({
           ))
         )}
 
-        {sending && (
+        {sending && !isStreamingModel && (
           <div className="typing-bubble" role="status">
             <span className="typing-dots" aria-hidden="true">
               <span />

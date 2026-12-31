@@ -176,6 +176,110 @@ export const TRANSLATIONS = {
           "¿Qué compases de este fragmento tienen detección dudosa y qué notas reales se detectaron?",
       },
     ] as QuickPromptItem[],
+
+    navHome: "Inicio",
+    navUpload: "Cargar",
+    navLibrary: "Biblioteca",
+    navTutor: "Tutor IA",
+    navStudio: "Estudio",
+
+    menuTitle: "¿Cómo quieres estudiar hoy?",
+    menuSubtitle:
+      "Elige un modo para empezar: analiza una nueva pista, abre una canción guardada o conversa directamente con el tutor de armonía.",
+    menuUploadTitle: "Cargar canción",
+    menuUploadDesc:
+      "Sube un archivo de audio para detectar acordes por compás, tonalidad, secciones y notas.",
+    menuUploadAction: "Subir audio",
+    menuLibraryTitle: "Biblioteca",
+    menuLibraryDesc:
+      "Explora tus canciones ya analizadas y ábrelas al instante con bucles y tutor armónico.",
+    menuLibraryCount: (n: number) =>
+      n === 1 ? "1 canción guardada" : `${n} canciones guardadas`,
+    menuLibraryEmpty: "Aún no hay canciones",
+    menuLibraryAction: "Abrir biblioteca",
+    menuTutorTitle: "Tutor sin música",
+    menuTutorDesc:
+      "Habla libremente con la IA sobre teoría, progresiones, escalas, voicings o composición.",
+    menuTutorAction: "Abrir chat libre",
+    menuRecentTitle: "Recientes en tu biblioteca",
+
+    uploadViewTitle: "Cargar nueva canción",
+    uploadViewSubtitle:
+      "Arrastra un archivo de audio o selecciónalo desde tu equipo. El análisis se guardará automáticamente en tu biblioteca.",
+    uploadDropTitle: "Arrastra tu archivo de audio aquí",
+    uploadDropOr: "o haz clic para elegir desde tu equipo",
+    uploadKeyOptional: "Tonalidad manual (opcional)",
+    uploadKeyAuto: "Detección automática",
+    uploadProfileActive: "Perfil activo",
+    uploadGoToLibrary: "Ver biblioteca",
+
+    libraryTitle: "Biblioteca de canciones",
+    librarySubtitle:
+      "Abre cualquier canción analizada en el estudio o limpia pistas que ya no necesites.",
+    librarySearchPlaceholder: "Buscar por nombre o tonalidad…",
+    libraryEmptyTitle: "Tu biblioteca está vacía",
+    libraryEmptyBody:
+      "Sube tu primera canción para generar el análisis por compás y empezar a practicar.",
+    libraryNoMatches: "No hay canciones que coincidan con tu búsqueda.",
+    libraryOpen: "Abrir en estudio",
+    libraryStatusReady: "Lista",
+    libraryStatusRunning: "Analizando",
+    libraryStatusQueued: "En cola",
+    libraryStatusError: "Error",
+
+    soloTutorTitle: "Tutor de Armonía (Modo libre)",
+    soloTutorContext: "Conversación libre · Sin canción cargada",
+    soloTutorWelcomeTitle: "Pregunta lo que quieras sobre música y armonía",
+    soloTutorWelcomeBody:
+      "Pide explicaciones de teoría, ideas de progresiones para componer, sustituciones de acordes, escalas o ejercicios de oído.",
+    soloTutorPlaceholder: "Escribe tu pregunta sobre armonía, acordes o composición…",
+    soloQuickPrompts: [
+      {
+        id: "ii-v-i",
+        label: "¿Cómo funciona un II–V–I?",
+        prompt:
+          "Explícame en lenguaje sencillo cómo funciona una cadencia II–V–I y dame un ejemplo práctico para tocar.",
+      },
+      {
+        id: "nostalgic",
+        label: "Progresión nostálgica",
+        prompt:
+          "Propón una progresión nostálgica de 4 u 8 compases en tonalidad menor usando algún acorde prestado o con séptima.",
+      },
+      {
+        id: "modal-interchange",
+        label: "Intercambio modal",
+        prompt:
+          "¿Qué es el intercambio modal y cuáles son los 3 acordes prestados más útiles para empezar a usarlo?",
+      },
+      {
+        id: "sus-add9",
+        label: "Diferencia sus2, sus4 y add9",
+        prompt:
+          "¿Cuál es la diferencia práctica y sonora entre los acordes sus2, sus4 y add9? Dame ejemplos concretos.",
+      },
+    ] as QuickPromptItem[],
+
+    categoryAll: "Todas",
+    categoryReference: "Referencias",
+    categoryOwn: "Canciones propias",
+    categoryReferenceSingular: "Referencia",
+    categoryOwnSingular: "Canción propia",
+    uploadCategoryLabel: "Tipo de pista",
+    uploadProjectLabel: "Proyecto de composición (opcional)",
+    projectNone: "Sin proyecto",
+    projectsTitle: "Proyectos de composición",
+    projectAllFilter: "Todos los proyectos",
+    projectNewBtn: "Nuevo proyecto",
+    projectNamePlaceholder: "Nombre del proyecto (ej. EP Acústico)",
+    projectGoalPlaceholder: "Objetivo armónico o estilo (opcional)",
+    projectCreate: "Crear proyecto",
+    projectDelete: "Eliminar proyecto",
+    compositionContextLabel: "Contexto de composición",
+    compositionIncludeOwn: "Usar mis canciones propias como referencia",
+    compositionOwnCount: (n: number) =>
+      n === 1 ? "1 canción propia en memoria" : `${n} canciones propias en memoria`,
+    compositionNoOwnYet: "Sube canciones propias para que la IA asesore con tus ideas",
   },
 
   en: {
@@ -345,6 +449,110 @@ export const TRANSLATIONS = {
           "Which bars in this passage have uncertain chord detection and what actual notes were detected?",
       },
     ] as QuickPromptItem[],
+
+    navHome: "Home",
+    navUpload: "Upload",
+    navLibrary: "Library",
+    navTutor: "AI Tutor",
+    navStudio: "Studio",
+
+    menuTitle: "How would you like to study today?",
+    menuSubtitle:
+      "Pick a mode to start: analyze a new track, open a saved song from your library, or chat directly with the harmony tutor.",
+    menuUploadTitle: "Upload song",
+    menuUploadDesc:
+      "Drop in an audio file to detect bar-by-bar chords, key, sections, and polyphonic notes.",
+    menuUploadAction: "Upload audio",
+    menuLibraryTitle: "Library",
+    menuLibraryDesc:
+      "Browse your analyzed songs and jump straight back into looping and harmonic study.",
+    menuLibraryCount: (n: number) =>
+      n === 1 ? "1 saved song" : `${n} saved songs`,
+    menuLibraryEmpty: "No saved songs yet",
+    menuLibraryAction: "Open library",
+    menuTutorTitle: "Solo AI Tutor",
+    menuTutorDesc:
+      "Chat freely with the AI about music theory, progressions, scales, voicings, or songwriting.",
+    menuTutorAction: "Start free chat",
+    menuRecentTitle: "Recent in your library",
+
+    uploadViewTitle: "Upload a new song",
+    uploadViewSubtitle:
+      "Drag and drop an audio track or choose a file from your device. The analysis is saved automatically to your library.",
+    uploadDropTitle: "Drop your audio file here",
+    uploadDropOr: "or click to browse from your device",
+    uploadKeyOptional: "Manual key override (optional)",
+    uploadKeyAuto: "Automatic detection",
+    uploadProfileActive: "Active profile",
+    uploadGoToLibrary: "View library",
+
+    libraryTitle: "Song library",
+    librarySubtitle:
+      "Open any analyzed track in the harmony studio or remove tracks you no longer need.",
+    librarySearchPlaceholder: "Search by filename or key…",
+    libraryEmptyTitle: "Your library is empty",
+    libraryEmptyBody:
+      "Upload your first song to generate a bar-by-bar harmonic analysis and start practicing.",
+    libraryNoMatches: "No songs match your search.",
+    libraryOpen: "Open in studio",
+    libraryStatusReady: "Ready",
+    libraryStatusRunning: "Analyzing",
+    libraryStatusQueued: "Queued",
+    libraryStatusError: "Error",
+
+    soloTutorTitle: "Harmony Tutor (Free Mode)",
+    soloTutorContext: "Free conversation · No song loaded",
+    soloTutorWelcomeTitle: "Ask anything about music theory & harmony",
+    soloTutorWelcomeBody:
+      "Ask for theory explanations, songwriting progression ideas, chord substitutions, scales, or ear-training tips.",
+    soloTutorPlaceholder: "Ask about harmony, chords, scales, or songwriting…",
+    soloQuickPrompts: [
+      {
+        id: "ii-v-i",
+        label: "How does a II–V–I work?",
+        prompt:
+          "Explain in plain language how a II–V–I cadence works and give me a practical progression to play.",
+      },
+      {
+        id: "nostalgic",
+        label: "Nostalgic progression",
+        prompt:
+          "Suggest a nostalgic 4- or 8-bar progression in a minor key using a borrowed chord or seventh chords.",
+      },
+      {
+        id: "modal-interchange",
+        label: "Modal interchange",
+        prompt:
+          "What is modal interchange, and what are the 3 most useful borrowed chords to start using right away?",
+      },
+      {
+        id: "sus-add9",
+        label: "sus2 vs sus4 vs add9",
+        prompt:
+          "What is the practical and sonic difference between sus2, sus4, and add9 chords? Give concrete examples.",
+      },
+    ] as QuickPromptItem[],
+
+    categoryAll: "All",
+    categoryReference: "References",
+    categoryOwn: "Own songs",
+    categoryReferenceSingular: "Reference",
+    categoryOwnSingular: "Own song",
+    uploadCategoryLabel: "Track type",
+    uploadProjectLabel: "Composition project (optional)",
+    projectNone: "No project",
+    projectsTitle: "Composition projects",
+    projectAllFilter: "All projects",
+    projectNewBtn: "New project",
+    projectNamePlaceholder: "Project name (e.g. Acoustic EP)",
+    projectGoalPlaceholder: "Harmonic goal or style (optional)",
+    projectCreate: "Create project",
+    projectDelete: "Delete project",
+    compositionContextLabel: "Composition context",
+    compositionIncludeOwn: "Use my own songs as AI reference",
+    compositionOwnCount: (n: number) =>
+      n === 1 ? "1 own song in context" : `${n} own songs in context`,
+    compositionNoOwnYet: "Upload own songs so the AI can advise using your ideas",
   },
 } as const;
 

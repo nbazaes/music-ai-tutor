@@ -1,38 +1,30 @@
-import type { ChangeEvent } from "react";
-import { ChevronDown, Settings, Upload } from "lucide-react";
-import type { ConnectionConfig, HealthResponse, SongSummary } from "../api/types";
+import { Home, Library, MessageSquareText, Music2, Settings, Upload } from "lucide-react";
+import type { ConnectionConfig, HealthResponse } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
+import type { AppView } from "./EntryMenu";
 
 interface TopBarProps {
-  songs: SongSummary[];
-  selectedSongId: string | null;
+  activeView: AppView;
+  hasActiveSong: boolean;
+  songsCount: number;
   health: HealthResponse | null;
   healthError: boolean;
   connection: ConnectionConfig;
+  onNavigate: (view: AppView) => void;
   onOpenSettings: () => void;
-  onSelectSong: (songId: string) => void;
-  onUploadFile: (file: File) => void;
 }
 
 export function TopBar({
-  songs,
-  selectedSongId,
+  activeView,
+  hasActiveSong,
+  songsCount,
   health,
   healthError,
   connection,
+  onNavigate,
   onOpenSettings,
-  onSelectSong,
-  onUploadFile,
 }: TopBarProps) {
   const { locale, setLocale, t } = useI18n();
-
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (file) {
-      onUploadFile(file);
-    }
-    event.target.value = "";
-  }
 
   let statusClass = "status-dot";
   if (healthError) {
@@ -45,7 +37,12 @@ export function TopBar({
   return (
     <header className="topbar">
       <div className="topbar-left">
-        <div className="brand">
+        <button
+          type="button"
+          className="brand brand-btn"
+          onClick={() => onNavigate("menu")}
+          title={t.navHome}
+        >
           <span className="brand-mark" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <rect x="3" y="9" width="2.8" height="6" rx="1.4" fill="currentColor" />
@@ -55,47 +52,65 @@ export function TopBar({
             </svg>
           </span>
           <h1 className="brand-title">{t.appTitle}</h1>
-        </div>
+        </button>
 
-        <div className="song-select-wrap">
-          <select
-            className="song-select"
-            aria-label={t.selectSavedSong}
-            value={selectedSongId ?? ""}
-            onChange={(e) => {
-              if (e.target.value) onSelectSong(e.target.value);
-            }}
+        <nav className="topbar-nav" aria-label="Modos">
+          <button
+            type="button"
+            className={`nav-pill${activeView === "menu" ? " active" : ""}`}
+            aria-current={activeView === "menu" ? "page" : undefined}
+            onClick={() => onNavigate("menu")}
           >
-            <option value="">{t.selectSavedSong}</option>
-            {songs.map((song) => {
-              const meta =
-                song.status === "ready" && song.key && song.bpm !== null
-                  ? ` (${song.key} · ${Math.round(song.bpm)} BPM)`
-                  : ` [${song.status}]`;
-              return (
-                <option key={song.song_id} value={song.song_id}>
-                  {song.filename}
-                  {meta}
-                </option>
-              );
-            })}
-          </select>
-          <ChevronDown size={15} className="song-select-chevron" aria-hidden="true" />
-        </div>
+            <Home size={14} aria-hidden="true" />
+            <span>{t.navHome}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-pill${activeView === "upload" ? " active" : ""}`}
+            aria-current={activeView === "upload" ? "page" : undefined}
+            onClick={() => onNavigate("upload")}
+          >
+            <Upload size={14} aria-hidden="true" />
+            <span>{t.navUpload}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-pill${activeView === "library" ? " active" : ""}`}
+            aria-current={activeView === "library" ? "page" : undefined}
+            onClick={() => onNavigate("library")}
+          >
+            <Library size={14} aria-hidden="true" />
+            <span>{t.navLibrary}</span>
+            {songsCount > 0 && <span className="nav-count tabular">{songsCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-pill${activeView === "tutor" ? " active" : ""}`}
+            aria-current={activeView === "tutor" ? "page" : undefined}
+            onClick={() => onNavigate("tutor")}
+          >
+            <MessageSquareText size={14} aria-hidden="true" />
+            <span>{t.navTutor}</span>
+          </button>
+
+          {hasActiveSong && (
+            <button
+              type="button"
+              className={`nav-pill${activeView === "studio" ? " active" : ""}`}
+              aria-current={activeView === "studio" ? "page" : undefined}
+              onClick={() => onNavigate("studio")}
+            >
+              <Music2 size={14} aria-hidden="true" />
+              <span>{t.navStudio}</span>
+            </button>
+          )}
+        </nav>
       </div>
 
       <div className="topbar-right">
-        <label className="upload-btn">
-          <Upload size={15} aria-hidden="true" />
-          <span>{t.uploadAudio}</span>
-          <input
-            type="file"
-            accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.opus,audio/*"
-            hidden
-            onChange={handleFileChange}
-          />
-        </label>
-
         <div className="locale-switch" role="group" aria-label={t.languageLabel}>
           <button
             type="button"
