@@ -1,14 +1,16 @@
-"""Local file-backed store for uploaded songs, analysis JSONs, and user edits."""
+"""Local file-backed store for uploaded songs, analysis JSONs, categories, projects, and user edits."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import shutil
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from music_tutor.cache import DEFAULT_CACHE_DIR
 from music_tutor.models import BarAnalysis, ChordCandidate, SongAnalysis, SubBarChord
@@ -21,6 +23,25 @@ from music_tutor.theory import (
 )
 
 ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".opus"}
+SongCategory = Literal["reference", "own"]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class CompositionProject(BaseModel):
+    """A songwriting/composition project grouping own tracks and references."""
+
+    model_config = ConfigDict(frozen=True)
+
+    project_id: str
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = ""
+    goal: str = ""
+    target_key: str | None = None
+    created_at: str = Field(default_factory=_now_iso)
+    updated_at: str = Field(default_factory=_now_iso)
 
 
 class JobStatus(BaseModel):
@@ -33,6 +54,8 @@ class JobStatus(BaseModel):
     status: Literal["queued", "running", "ready", "error"]
     progress: str = ""
     error: str | None = None
+    category: SongCategory = "reference"
+    project_id: str | None = None
 
 
 class SongSummary(BaseModel):
@@ -45,10 +68,56 @@ class SongSummary(BaseModel):
     status: Literal["queued", "running", "ready", "error"]
     progress: str = ""
     error: str | None = None
+    category: SongCategory = "reference"
+    project_id: str | None = None
     bpm: float | None = None
     key: str | None = None
     bars_count: int | None = None
     duration: float | None = None
+
+
+def summarize_analysis_for_composition(
+    analysis: SongAnalysis,
+    *,
+    category: SongCategory = "reference",
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    """Build a compact harmonic digest of a song for AI composition advising."""
+    sections_summary: list[dict[str, Any]] = []
+    for bar in analysis.bars:
+        chord = bar.user_chord or bar.selected_chord
+        if sections_summary and sections_summary[-1]["section"] == bar.section:
+            sections_summary[-1]["chords"].append(chord)
+            sections_summary[-1]["end_bar"] = bar.bar
+        else:
+            sections_summary.append(
+                {
+                    "section": bar.section,
+                    "start_bar": bar.bar,
+                    "end_bar": bar.bar,
+                    "chords": [chord],
+                }
+            )
+
+    # Cap chords per section to keep prompts compact while preserving harmonic identity
+    compact_sections = [
+        {
+            "section": item["section"],
+            "bars": f"{item['start_bar']}-{item['end_bar']}",
+            "progression": " | ".join(item["chords"][:16]),
+        }
+        for item in sections_summary[:10]
+    ]
+    return {
+        "song_id": analysis.song_id,
+        "filename": analysis.filename,
+        "category": category,
+        "project_id": project_id,
+        "key": analysis.key.key,
+        "bpm": analysis.bpm,
+        "bars_count": len(analysis.bars),
+        "sections": compact_sections,
+    }
 
 
 def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysis:
@@ -116,11 +185,14 @@ def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysi
 
 
 class SongStore:
-    """Persists uploaded audio, job status, and editable SongAnalysis JSONs locally."""
+    """Persists uploaded audio, job status, projects, and editable SongAnalysis JSONs locally."""
+
+    backend_name: Literal["local", "mongodb"] = "local"
 
     def __init__(self, root_dir: Path | None = None) -> None:
         self.root_dir = (root_dir or (DEFAULT_CACHE_DIR / "web_songs")).resolve()
         self.root_dir.mkdir(parents=True, exist_ok=True)
+        self._projects_file = self.root_dir / "_projects.json"
 
     def _song_dir(self, song_id: str) -> Path:
         safe_id = "".join(ch for ch in song_id if ch.isalnum() or ch in ("-", "_"))
@@ -184,8 +256,47 @@ class SongStore:
             return None
         return SongAnalysis.model_validate_json(analysis_file.read_text(encoding="utf-8"))
 
-    def list_songs(self) -> list[SongSummary]:
-        """List all stored songs sorted by most recently updated."""
+    def update_song_meta(
+        self,
+        song_id: str,
+        *,
+        category: SongCategory | None = None,
+        project_id: str | None = None,
+        update_project: bool = False,
+    ) -> SongSummary:
+        """Update song category (reference/own) and/or project assignment."""
+        status = self.get_status(song_id)
+        if status is None:
+            raise KeyError(f"Canción no encontrada: {song_id}")
+        updates: dict[str, Any] = {}
+        if category is not None:
+            updates["category"] = category
+        if update_project:
+            updates["project_id"] = project_id
+        new_status = status.model_copy(update=updates)
+        self.set_status(new_status)
+        analysis = self.get_analysis(song_id)
+        return SongSummary(
+            song_id=new_status.song_id,
+            filename=new_status.filename,
+            status=new_status.status,
+            progress=new_status.progress,
+            error=new_status.error,
+            category=new_status.category,
+            project_id=new_status.project_id,
+            bpm=analysis.bpm if analysis is not None else None,
+            key=analysis.key.key if analysis is not None else None,
+            bars_count=len(analysis.bars) if analysis is not None else None,
+            duration=analysis.duration if analysis is not None else None,
+        )
+
+    def list_songs(
+        self,
+        *,
+        category: SongCategory | None = None,
+        project_id: str | None = None,
+    ) -> list[SongSummary]:
+        """List all stored songs sorted by most recently updated, with optional filters."""
         items: list[tuple[float, SongSummary]] = []
         if not self.root_dir.exists():
             return []
@@ -199,6 +310,10 @@ class SongStore:
                 status = JobStatus.model_validate_json(status_file.read_text(encoding="utf-8"))
             except Exception:
                 continue
+            if category is not None and status.category != category:
+                continue
+            if project_id is not None and status.project_id != project_id:
+                continue
             analysis = self.get_analysis(status.song_id)
             summary = SongSummary(
                 song_id=status.song_id,
@@ -206,6 +321,8 @@ class SongStore:
                 status=status.status,
                 progress=status.progress,
                 error=status.error,
+                category=status.category,
+                project_id=status.project_id,
                 bpm=analysis.bpm if analysis is not None else None,
                 key=analysis.key.key if analysis is not None else None,
                 bars_count=len(analysis.bars) if analysis is not None else None,
@@ -263,3 +380,184 @@ class SongStore:
         )
         self.save_analysis(updated)
         return updated
+
+    # ------------------------------------------------------------------
+    # Composition Projects CRUD
+    # ------------------------------------------------------------------
+
+    def _read_projects(self) -> list[CompositionProject]:
+        if not self._projects_file.exists():
+            return []
+        try:
+            raw = json.loads(self._projects_file.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return [CompositionProject.model_validate(item) for item in raw]
+        except Exception:
+            return []
+        return []
+
+    def _write_projects(self, projects: list[CompositionProject]) -> None:
+        self._projects_file.write_text(
+            json.dumps(
+                [p.model_dump(mode="json") for p in projects],
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    def list_projects(self) -> list[CompositionProject]:
+        projects = self._read_projects()
+        projects.sort(key=lambda p: p.updated_at, reverse=True)
+        return projects
+
+    def get_project(self, project_id: str) -> CompositionProject | None:
+        for proj in self._read_projects():
+            if proj.project_id == project_id:
+                return proj
+        return None
+
+    def create_project(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        goal: str = "",
+        target_key: str | None = None,
+    ) -> CompositionProject:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("El nombre del proyecto no puede estar vacío.")
+        now = _now_iso()
+        project = CompositionProject(
+            project_id=uuid.uuid4().hex[:12],
+            name=clean_name,
+            description=description.strip(),
+            goal=goal.strip(),
+            target_key=target_key.strip() if target_key and target_key.strip() else None,
+            created_at=now,
+            updated_at=now,
+        )
+        projects = [project, *self._read_projects()]
+        self._write_projects(projects)
+        return project
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        goal: str | None = None,
+        target_key: str | None = None,
+        update_target_key: bool = False,
+    ) -> CompositionProject:
+        projects = self._read_projects()
+        updated_proj: CompositionProject | None = None
+        new_list: list[CompositionProject] = []
+        for proj in projects:
+            if proj.project_id == project_id:
+                updates: dict[str, Any] = {"updated_at": _now_iso()}
+                if name is not None and name.strip():
+                    updates["name"] = name.strip()
+                if description is not None:
+                    updates["description"] = description.strip()
+                if goal is not None:
+                    updates["goal"] = goal.strip()
+                if update_target_key:
+                    updates["target_key"] = (
+                        target_key.strip() if target_key and target_key.strip() else None
+                    )
+                updated_proj = proj.model_copy(update=updates)
+                new_list.append(updated_proj)
+            else:
+                new_list.append(proj)
+        if updated_proj is None:
+            raise KeyError(f"Proyecto no encontrado: {project_id}")
+        self._write_projects(new_list)
+        return updated_proj
+
+    def delete_project(self, project_id: str) -> bool:
+        projects = self._read_projects()
+        filtered = [p for p in projects if p.project_id != project_id]
+        if len(filtered) == len(projects):
+            return False
+        self._write_projects(filtered)
+        # Unlink any songs assigned to this project
+        for summary in self.list_songs(project_id=project_id):
+            self.update_song_meta(summary.song_id, project_id=None, update_project=True)
+        return True
+
+    def build_composition_context(
+        self,
+        *,
+        project_id: str | None = None,
+        include_own_songs: bool = True,
+        reference_song_ids: list[str] | None = None,
+        limit: int = 8,
+    ) -> dict[str, Any] | None:
+        """Collect compact harmonic digests from stored own/reference songs for AI advising."""
+        project = self.get_project(project_id) if project_id else None
+        own_digests: list[dict[str, Any]] = []
+        ref_digests: list[dict[str, Any]] = []
+
+        if include_own_songs:
+            own_summaries = self.list_songs(category="own", project_id=project_id)
+            for summary in own_summaries[:limit]:
+                if summary.status != "ready":
+                    continue
+                analysis = self.get_analysis(summary.song_id)
+                if analysis is not None:
+                    own_digests.append(
+                        summarize_analysis_for_composition(
+                            analysis,
+                            category="own",
+                            project_id=summary.project_id,
+                        )
+                    )
+
+        explicit_refs = list(reference_song_ids or [])
+        if explicit_refs:
+            for sid in explicit_refs[:limit]:
+                status = self.get_status(sid)
+                analysis = self.get_analysis(sid)
+                if status is not None and analysis is not None:
+                    ref_digests.append(
+                        summarize_analysis_for_composition(
+                            analysis,
+                            category=status.category,
+                            project_id=status.project_id,
+                        )
+                    )
+        elif project_id:
+            ref_summaries = self.list_songs(category="reference", project_id=project_id)
+            for summary in ref_summaries[:limit]:
+                if summary.status != "ready":
+                    continue
+                analysis = self.get_analysis(summary.song_id)
+                if analysis is not None:
+                    ref_digests.append(
+                        summarize_analysis_for_composition(
+                            analysis,
+                            category="reference",
+                            project_id=summary.project_id,
+                        )
+                    )
+
+        if not project and not own_digests and not ref_digests:
+            return None
+
+        payload: dict[str, Any] = {}
+        if project is not None:
+            payload["project"] = {
+                "project_id": project.project_id,
+                "name": project.name,
+                "description": project.description,
+                "goal": project.goal,
+                "target_key": project.target_key,
+            }
+        if own_digests:
+            payload["own_songs"] = own_digests
+        if ref_digests:
+            payload["reference_songs"] = ref_digests
+        return payload
