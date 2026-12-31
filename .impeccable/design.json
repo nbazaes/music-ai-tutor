@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T13:55:00Z",
+  "title": "Design System: Music AI Tutor",
+  "extensions": {
+    "colorMeta": {
+      "brass": {
+        "role": "primary",
+        "displayName": "Studio Brass",
+        "canonical": "#c87d1a",
+        "tonalRamp": ["#4a2a04", "#7a4809", "#9e5e0f", "#c87d1a", "#df9a3c", "#efb96a", "#f8d8a5", "#fdf4e5"]
+      },
+      "sage": {
+        "role": "secondary",
+        "displayName": "Confidence Sage",
+        "canonical": "#2f7d5b",
+        "tonalRamp": ["#113325", "#1c4f39", "#25664a", "#2f7d5b", "#4c9a77", "#76b89a", "#aed7c4", "#e7f4ee"]
+      },
+      "terracotta": {
+        "role": "tertiary",
+        "displayName": "Uncertain Terracotta",
+        "canonical": "#c4552d",
+        "tonalRamp": ["#4d1c0c", "#7a2f15", "#a14120", "#c4552d", "#d87752", "#e89c7e", "#f4c4b1", "#fcece6"]
+      },
+      "walnut-shell": {
+        "role": "neutral",
+        "displayName": "Walnut Shell",
+        "canonical": "#1b1917",
+        "tonalRamp": ["#12100f", "#1b1917", "#292522", "#3c3631", "#575049", "#787066", "#d3c9b8", "#f5f2eb"]
+      }
+    },
+    "typographyMeta": {
+      "chord-display": { "displayName": "Chord Display", "purpose": "Monumental primary chord symbols inside bar cards." },
+      "headline": { "displayName": "Headline", "purpose": "Inspected bar chord and empty-state heading." },
+      "title": { "displayName": "Title", "purpose": "Brand title, song filename, and Tutor panel title." },
+      "body": { "displayName": "Body", "purpose": "Tutor Markdown explanations and standard UI copy." },
+      "tabular": { "displayName": "Tabular", "purpose": "Bar numbers, BPM, timestamps, and confidence percentages." }
+    },
+    "shadows": [
+      { "name": "card", "value": "0 1px 2px rgba(27, 25, 23, 0.04), 0 4px 12px rgba(27, 25, 23, 0.03)", "purpose": "Default elevation for warm studio cards." },
+      { "name": "active", "value": "0 6px 20px rgba(200, 125, 26, 0.14), 0 2px 6px rgba(27, 25, 23, 0.06)", "purpose": "Active playing bar card highlight." },
+      { "name": "popover", "value": "0 12px 32px rgba(27, 25, 23, 0.18), 0 2px 8px rgba(27, 25, 23, 0.08)", "purpose": "Settings popover above the workspace." }
+    ],
+    "motion": [
+      { "name": "ease-out-expo", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Card lift, detail drawer reveal, and chat message entry." }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "1100px" },
+      { "name": "mobile", "value": "720px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary studio action such as Upload first song or Save chord.",
+      "html": "<button class=\"ds-btn-primary\">Guardar</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 8px; border: none; background: #c87d1a; color: #ffffff; font-family: Figtree, system-ui, sans-serif; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: background-color 140ms ease, transform 120ms ease; } .ds-btn-primary:hover { background: #b06c13; } .ds-btn-primary:active { transform: scale(0.98); }"
+    },
+    {
+      "name": "Active Bar Chord Card",
+      "kind": "card",
+      "refersTo": "bar-card",
+      "description": "Focused chord progression card showing bar index, primary chord, and confidence meter.",
+      "html": "<button class=\"ds-bar-card ds-playing\"><div class=\"ds-head\"><span>#7</span></div><div class=\"ds-chord\">Bbmaj7</div><div class=\"ds-conf\"><div class=\"ds-track\"><div class=\"ds-fill\"></div></div><span>95%</span></div></button>",
+      "css": ".ds-bar-card { width: 200px; min-height: 148px; padding: 14px 16px 15px; border-radius: 16px; background: #fffdf9; border: 1.5px solid #c87d1a; border-top-width: 4px; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 6px 20px rgba(200,125,26,0.14); font-family: Figtree, system-ui, sans-serif; cursor: pointer; } .ds-head { font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; font-weight: 600; color: #7a4809; text-align: left; } .ds-chord { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.03em; color: #161310; text-align: center; } .ds-conf { display: flex; align-items: center; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; color: #575049; } .ds-track { flex: 1; height: 6px; background: #eae3d7; border-radius: 999px; overflow: hidden; } .ds-fill { width: 100%; height: 100%; background: #2f7d5b; transform: scaleX(0.95); transform-origin: left center; }"
+    },
+    {
+      "name": "Section Pill",
+      "kind": "chip",
+      "refersTo": "button-primary",
+      "description": "Song structure jump pill for selecting a section range.",
+      "html": "<button class=\"ds-section-pill ds-active\">Verse</button>",
+      "css": ".ds-section-pill { padding: 5px 12px; border-radius: 999px; border: 1px solid #c87d1a; background: #c87d1a; color: #ffffff; font-family: Figtree, system-ui, sans-serif; font-size: 0.82rem; font-weight: 600; cursor: pointer; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Warm Acoustic Studio Desk",
+    "overview": "Music AI Tutor trades the dark neon DAW cliché and the cold gray CRUD dashboard for a sunlit rehearsal desk. A deep walnut-slate navigation shell anchors a warm stone workspace where elevated ivory cards hold only what a musician needs at arm's length: a focused 4-bar auto-scrolling chord rail, an on-demand bar inspector, a tactile transport dock, and a readable Markdown AI tutor.",
+    "keyCharacteristics": [
+      "High-contrast warm daylight canvas designed for reading beside an instrument without glare.",
+      "Strict progressive disclosure: bar cards display only bar number, primary chord symbol, and confidence; full note/sub-bar/candidate details open on click.",
+      "Tabular monospace strictly reserved for musical measurements and chord code pills.",
+      "Full Spanish (es) and English (en) UI parity with prefers-reduced-motion compliance."
+    ],
+    "rules": [
+      {
+        "name": "The Operational Color Rule",
+        "body": "Brass signals live position and primary action; sage, terracotta, and plum carry detection state. Never use accent colors decoratively on static chrome.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep chord cards focused on the primary chord and confidence, revealing notes and candidates in the click-triggered detail drawer.",
+      "Do animate progress and confidence indicators with transform: scaleX() rather than layout-triggering width transitions.",
+      "Do expose engine/Gemini status inside the Settings popover rather than crowding the top navigation bar."
+    ],
+    "donts": [
+      "Don't fall back to raw browser <audio controls> or dense multi-dozen-card chord walls.",
+      "Don't use neon glow effects, dark DAW cockpits, or decorative kickers above headings.",
+      "Don't hardcode Spanish-only or English-only UI copy outside frontend/src/i18n/translations.ts."
+    ]
+  }
+}

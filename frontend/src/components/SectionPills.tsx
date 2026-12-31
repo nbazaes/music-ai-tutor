@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { BarAnalysis } from "../api/types";
 
-interface SectionGroup {
+export interface SectionGroup {
   label: string;
   startBar: number;
   endBar: number;
@@ -9,10 +9,19 @@ interface SectionGroup {
 
 interface SectionPillsProps {
   bars: BarAnalysis[];
+  startBar: number | null;
+  endBar: number | null;
+  playingBar: number | null;
   onSelectRange: (startBar: number, endBar: number) => void;
 }
 
-export function SectionPills({ bars, onSelectRange }: SectionPillsProps) {
+export function SectionPills({
+  bars,
+  startBar,
+  endBar,
+  playingBar,
+  onSelectRange,
+}: SectionPillsProps) {
   const groups = useMemo<SectionGroup[]>(() => {
     const result: SectionGroup[] = [];
     for (const bar of bars) {
@@ -30,15 +39,24 @@ export function SectionPills({ bars, onSelectRange }: SectionPillsProps) {
 
   return (
     <div className="section-pills">
-      {groups.map((g, idx) => (
-        <button
-          key={`${g.label}-${g.startBar}-${idx}`}
-          type="button"
-          onClick={() => onSelectRange(g.startBar, g.endBar)}
-        >
-          {g.label} ({g.startBar}–{g.endBar})
-        </button>
-      ))}
+      {groups.map((g, idx) => {
+        const isSelectedRange = startBar === g.startBar && endBar === g.endBar;
+        const isPlayingInSection =
+          playingBar !== null && playingBar >= g.startBar && playingBar <= g.endBar;
+        const active = isSelectedRange || (startBar === null && isPlayingInSection);
+
+        return (
+          <button
+            key={`${g.label}-${g.startBar}-${idx}`}
+            type="button"
+            className={`section-pill${active ? " active" : ""}`}
+            onClick={() => onSelectRange(g.startBar, g.endBar)}
+            title={`${g.label} (${g.startBar}–${g.endBar})`}
+          >
+            {g.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

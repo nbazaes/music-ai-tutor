@@ -1,12 +1,27 @@
 import type { SongAnalysis } from "../api/types";
 import { ALL_KEYS } from "../constants/music";
+import { useI18n } from "../i18n/I18nContext";
+import { SectionPills } from "./SectionPills";
 
 interface SongMetaBarProps {
   analysis: SongAnalysis;
+  startBar: number | null;
+  endBar: number | null;
+  playingBar: number | null;
   onChangeKey: (newKey: string) => void;
+  onSelectRange: (startBar: number, endBar: number) => void;
 }
 
-export function SongMetaBar({ analysis, onChangeKey }: SongMetaBarProps) {
+export function SongMetaBar({
+  analysis,
+  startBar,
+  endBar,
+  playingBar,
+  onChangeKey,
+  onSelectRange,
+}: SongMetaBarProps) {
+  const { t } = useI18n();
+
   const bpmRange = analysis.metadata?.bpm_range;
   const hasVariableBpm =
     Array.isArray(bpmRange) &&
@@ -16,8 +31,8 @@ export function SongMetaBar({ analysis, onChangeKey }: SongMetaBarProps) {
     bpmRange[1] - bpmRange[0] > 15;
 
   const bpmText = hasVariableBpm
-    ? `${analysis.bpm} BPM (rango ${Math.round(bpmRange[0])}–${Math.round(bpmRange[1])})`
-    : `${analysis.bpm} BPM`;
+    ? t.bpmVariable(Math.round(analysis.bpm), Math.round(bpmRange[0]), Math.round(bpmRange[1]))
+    : t.bpmFixed(Math.round(analysis.bpm));
 
   const uncertainCount = analysis.bars.filter((b) => b.uncertain && !b.user_chord).length;
 
@@ -27,42 +42,59 @@ export function SongMetaBar({ analysis, onChangeKey }: SongMetaBarProps) {
     : [currentKey, ...ALL_KEYS];
 
   const showRelativeButton =
-    analysis.key.ambiguous_relative && !analysis.key.user_override && Boolean(analysis.key.relative_key);
+    analysis.key.ambiguous_relative &&
+    !analysis.key.user_override &&
+    Boolean(analysis.key.relative_key);
 
   return (
-    <div className="meta-bar">
-      <div>
-        <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{analysis.filename}</h2>
-        <div className="meta-chips">
-          <span className="chip">{bpmText}</span>
-          <span className="chip">{analysis.bars.length} compases</span>
-          {uncertainCount > 0 && <span className="chip chip-warn">{uncertainCount} dudosos</span>}
+    <section className="surface-card song-header-card">
+      <div className="song-header-top">
+        <div className="song-title-group">
+          <h2 className="song-filename" title={analysis.filename}>
+            {analysis.filename}
+          </h2>
+          <div className="meta-chips">
+            <span className="meta-chip tabular">{bpmText}</span>
+            <span className="meta-chip tabular">{t.barsCount(analysis.bars.length)}</span>
+            {uncertainCount > 0 && (
+              <span className="meta-chip warn tabular">{t.uncertainCount(uncertainCount)}</span>
+            )}
+            <div className="key-control">
+              <select
+                id="keySelect"
+                className="key-select"
+                aria-label={t.keyLabel}
+                value={currentKey}
+                onChange={(e) => onChangeKey(e.target.value)}
+              >
+                {keyOptions.map((key) => (
+                  <option key={key} value={key}>
+                    {key}
+                  </option>
+                ))}
+              </select>
+
+              {showRelativeButton && (
+                <button
+                  type="button"
+                  className="relative-key-btn"
+                  onClick={() => onChangeKey(analysis.key.relative_key)}
+                >
+                  {t.tryRelative(analysis.key.relative_key)}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-        <label htmlFor="keySelect">Tonalidad:</label>
-        <select
-          id="keySelect"
-          value={currentKey}
-          onChange={(e) => onChangeKey(e.target.value)}
-        >
-          {keyOptions.map((key) => (
-            <option key={key} value={key}>
-              {key}
-            </option>
-          ))}
-        </select>
-
-        {showRelativeButton && (
-          <button
-            type="button"
-            onClick={() => onChangeKey(analysis.key.relative_key)}
-          >
-            Probar relativa: {analysis.key.relative_key}
-          </button>
-        )}
+        <SectionPills
+          bars={analysis.bars}
+          startBar={startBar}
+          endBar={endBar}
+          playingBar={playingBar}
+          onSelectRange={onSelectRange}
+        />
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Check, Copy, Send, Sparkles } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { SongAnalysis, UiChatMessage } from "../api/types";
-import { QUICK_PROMPTS } from "../constants/music";
+import { useI18n } from "../i18n/I18nContext";
 
 interface TutorChatProps {
   analysis: SongAnalysis | null;
@@ -21,20 +24,25 @@ export function TutorChat({
   onSend,
   onReset,
 }: TutorChatProps) {
+  const { t } = useI18n();
   const [input, setInput] = useState("");
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    messagesEndRef.current?.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
   }, [messages, sending]);
 
   const disabled = !analysis || sending;
 
   const contextLabel = !analysis
-    ? "Sin canción cargada"
+    ? t.tutorNoSong
     : startBar !== null && endBar !== null
-      ? `${analysis.key.key} · Compases ${startBar}–${endBar}`
-      : `${analysis.key.key} · Canción completa (${analysis.bars.length} compases)`;
+      ? t.tutorRangeContext(analysis.key.key, startBar, endBar)
+      : t.tutorFullSong(analysis.key.key, analysis.bars.length);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -54,23 +62,42 @@ export function TutorChat({
     }
   }
 
+  async function handleCopy(content: string, idx: number) {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedIdx(idx);
+      window.setTimeout(() => {
+        setCopiedIdx((prev) => (prev === idx ? null : prev));
+      }, 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
   return (
-    <aside className="panel chat-pane">
-      <div className="chat-header">
+    <aside className="surface-card tutor-pane" aria-label={t.tutorTitle}>
+      <div className="tutor-header">
         <div>
-          <h3>Tutor de Armonía</h3>
-          <p className="chat-context">{contextLabel}</p>
+          <h3 className="tutor-title">{t.tutorTitle}</h3>
+          <span className="tutor-context-pill">{contextLabel}</span>
         </div>
-        <button type="button" onClick={onReset} disabled={!messages.length}>
-          Limpiar
+
+        <button
+          type="button"
+          className="tutor-clear-btn"
+          onClick={onReset}
+          disabled={!messages.length}
+        >
+          {t.tutorClear}
         </button>
       </div>
 
-      <div className="quick-prompts">
-        {QUICK_PROMPTS.map((item) => (
+      <div className="tutor-prompts">
+        {t.quickPrompts.map((item) => (
           <button
-            key={item.label}
+            key={item.id}
             type="button"
+            className="prompt-chip"
             disabled={disabled}
             onClick={() => void onSend(item.prompt)}
           >
@@ -79,33 +106,90 @@ export function TutorChat({
         ))}
       </div>
 
-      <div className="chat-messages">
+      <div className="tutor-messages" role="log" aria-live="polite">
         {messages.length === 0 ? (
-          <div className="msg msg-system">
-            Selecciona una canción y un rango de compases para preguntar sobre su armonía.
+          <div className="tutor-empty">
+            <span className="tutor-empty-icon" aria-hidden="true">
+              <Sparkles size={18} />
+            </span>
+            <h4>{t.tutorWelcomeTitle}</h4>
+            <p>{t.tutorWelcomeBody}</p>
           </div>
         ) : (
           messages.map((msg, idx) => (
-            <div key={idx} className={`msg msg-${msg.role}`}>
-              {msg.content}
+            <div key={idx} className={`chat-msg chat-msg-${msg.role}`}>
+              {msg.role === "user" && (
+                <div className="chat-bubble-user">{msg.content}</div>
+              )}
+
+              {msg.role === "model" && (
+                <div className="chat-bubble-model">
+                  <div className="md-body">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {msg.content}
+                    </ReactMarkdown>
+                  </div>
+                  <div className="msg-actions">
+                    <button
+                      type="button"
+                      className="msg-copy-btn"
+                      onClick={() => void handleCopy(msg.content, idx)}
+                    >
+                      {copiedIdx === idx ? (
+                        <>
+                          <Check size={13} aria-hidden="true" />
+                          <span>{t.copiedAnswer}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={13} aria-hidden="true" />
+                          <span>{t.copyAnswer}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {msg.role === "error" && (
+                <div className="chat-bubble-error">{msg.content}</div>
+              )}
             </div>
           ))
         )}
-        {sending && <div className="msg msg-system">Consultando al tutor…</div>}
+
+        {sending && (
+          <div className="typing-bubble" role="status">
+            <span className="typing-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span>{t.tutorThinking}</span>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
 
-      <form className="chat-form" onSubmit={handleSubmit}>
+      <form className="tutor-composer" onSubmit={handleSubmit}>
         <textarea
-          rows={2}
+          className="tutor-textarea"
+          rows={1}
           value={input}
           disabled={disabled}
-          placeholder="Pregunta sobre los acordes seleccionados…"
+          placeholder={t.tutorPlaceholder}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <button type="submit" disabled={disabled || !input.trim()}>
-          Enviar
+        <button
+          type="submit"
+          className="tutor-send-btn"
+          aria-label={t.tutorSend}
+          title={t.tutorSend}
+          disabled={disabled || !input.trim()}
+        >
+          <Send size={16} aria-hidden="true" />
         </button>
       </form>
     </aside>

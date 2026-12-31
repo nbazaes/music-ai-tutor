@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Music2, Upload } from "lucide-react";
 import {
   ApiError,
   deleteSong,
@@ -13,6 +14,7 @@ import {
   uploadSong,
 } from "./api/client";
 import type {
+  BarAnalysis,
   ChatMessage,
   HealthResponse,
   SongAnalysis,
@@ -20,14 +22,17 @@ import type {
   UiChatMessage,
 } from "./api/types";
 import { AudioPlayerBar, type SelectionBounds } from "./components/AudioPlayerBar";
+import { BarDetailDrawer } from "./components/BarDetailDrawer";
 import { BarGrid } from "./components/BarGrid";
-import { SectionPills } from "./components/SectionPills";
 import { SongMetaBar } from "./components/SongMetaBar";
 import { StatusBanner } from "./components/StatusBanner";
 import { TopBar } from "./components/TopBar";
 import { TutorChat } from "./components/TutorChat";
+import { useI18n } from "./i18n/I18nContext";
 
 export function App() {
+  const { locale, t } = useI18n();
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
 
@@ -40,9 +45,10 @@ export function App() {
 
   const [startBar, setStartBar] = useState<number | null>(null);
   const [endBar, setEndBar] = useState<number | null>(null);
+  const [inspectedBar, setInspectedBar] = useState<number | null>(null);
   const [loopActive, setLoopActive] = useState(false);
   const [playingBar, setPlayingBar] = useState<number | null>(null);
-  const [editingBar, setEditingBar] = useState<number | null>(null);
+  const [autoFollow, setAutoFollow] = useState(true);
 
   const [chatMessages, setChatMessages] = useState<UiChatMessage[]>([]);
   const [chatSending, setChatSending] = useState(false);
@@ -62,7 +68,7 @@ export function App() {
       const data = await listSongs();
       setSongs(data);
     } catch {
-      // ignore if backend is unreachable; TopBar already indicates backend status
+      // ignore if backend is unreachable; Settings popover shows status
     }
   }, []);
 
@@ -92,6 +98,11 @@ export function App() {
     if (!startObj || !endObj) return null;
     return { start: startObj.start, end: endObj.end };
   }, [analysis, startBar, endBar]);
+
+  const inspectedBarObj = useMemo<BarAnalysis | null>(() => {
+    if (!analysis || inspectedBar === null) return null;
+    return analysis.bars.find((b) => b.bar === inspectedBar) ?? null;
+  }, [analysis, inspectedBar]);
 
   const jumpToTime = useCallback((seconds: number) => {
     const audio = audioRef.current;
@@ -136,7 +147,7 @@ export function App() {
       setSelectedSongId(songId);
       setStartBar(null);
       setEndBar(null);
-      setEditingBar(null);
+      setInspectedBar(null);
       setPlayingBar(null);
       setChatMessages([]);
 
@@ -148,21 +159,21 @@ export function App() {
       } catch (err) {
         setAnalysis(null);
         if (err instanceof ApiError && err.status === 404) {
-          setStatusMessage("Esta canción todavía se está analizando o tuvo un error.");
+          setStatusMessage(t.analyzingOrError);
           setStatusIsError(false);
           pollStatus(songId, loadSong);
         } else {
-          setStatusMessage(err instanceof Error ? err.message : "No se pudo cargar la canción.");
+          setStatusMessage(err instanceof Error ? err.message : t.loadError);
           setStatusIsError(true);
         }
       }
     },
-    [pollStatus, stopPolling],
+    [pollStatus, stopPolling, t.analyzingOrError, t.loadError],
   );
 
   const handleUploadFile = useCallback(
     async (file: File) => {
-      setStatusMessage(`Subiendo ${file.name}…`);
+      setStatusMessage(t.uploadingFile(file.name));
       setStatusIsError(false);
       try {
         const job = await uploadSong(file);
@@ -176,11 +187,13 @@ export function App() {
           pollStatus(job.song_id, loadSong);
         }
       } catch (err) {
-        setStatusMessage(err instanceof Error ? `Error al subir: ${err.message}` : "Error al subir.");
+        setStatusMessage(
+          err instanceof Error ? t.uploadError(err.message) : t.uploadError(""),
+        );
         setStatusIsError(true);
       }
     },
-    [loadSong, pollStatus, refreshSongs],
+    [loadSong, pollStatus, refreshSongs, t],
   );
 
   const handleDeleteSong = useCallback(
@@ -193,17 +206,18 @@ export function App() {
           setAnalysis(null);
           setStartBar(null);
           setEndBar(null);
+          setInspectedBar(null);
           setLoopActive(false);
           setPlayingBar(null);
           setChatMessages([]);
         }
         await refreshSongs();
       } catch (err) {
-        setStatusMessage(err instanceof Error ? err.message : "Error al eliminar canción.");
+        setStatusMessage(err instanceof Error ? err.message : t.deleteError);
         setStatusIsError(true);
       }
     },
-    [refreshSongs, selectedSongId, stopPolling],
+    [refreshSongs, selectedSongId, stopPolling, t.deleteError],
   );
 
   const handleSelectRange = useCallback(
@@ -216,17 +230,25 @@ export function App() {
     [analysis, jumpToTime],
   );
 
+  const handleJumpToBar = useCallback(
+    (barNumber: number) => {
+      const target = analysis?.bars.find((b) => b.bar === barNumber);
+      if (!target) return;
+      jumpToTime(target.start);
+      setPlayingBar(barNumber);
+    },
+    [analysis, jumpToTime],
+  );
+
   const handleSelectBar = useCallback(
     (barNumber: number, shiftKey: boolean) => {
       if (shiftKey && startBar !== null) {
         const nextStart = Math.min(startBar, barNumber);
         const nextEnd = Math.max(endBar ?? startBar, barNumber);
         handleSelectRange(nextStart, nextEnd);
-      } else if (startBar === barNumber && endBar === barNumber) {
-        setStartBar(null);
-        setEndBar(null);
-        setLoopActive(false);
+        setInspectedBar(barNumber);
       } else {
+        setInspectedBar((prev) => (prev === barNumber ? null : barNumber));
         handleSelectRange(barNumber, barNumber);
       }
     },
@@ -255,9 +277,9 @@ export function App() {
   const handleTimeUpdate = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const t = audio.currentTime;
+    const tNow = audio.currentTime;
 
-    if (loopActive && selectionBounds && t >= selectionBounds.end - 0.04) {
+    if (loopActive && selectionBounds && tNow >= selectionBounds.end - 0.04) {
       audio.currentTime = selectionBounds.start;
       if (audio.paused) {
         void audio.play().catch(() => {});
@@ -265,7 +287,7 @@ export function App() {
     }
 
     if (!analysis) return;
-    const active = analysis.bars.find((b) => t >= b.start && t < b.end);
+    const active = analysis.bars.find((b) => tNow >= b.start && tNow < b.end);
     setPlayingBar(active ? active.bar : null);
   }, [analysis, loopActive, selectionBounds]);
 
@@ -275,13 +297,12 @@ export function App() {
       try {
         const updated = await updateBarChord(selectedSongId, barNumber, userChord);
         setAnalysis(updated);
-        setEditingBar(null);
       } catch (err) {
-        setStatusMessage(err instanceof Error ? err.message : "No se pudo guardar el acorde.");
+        setStatusMessage(err instanceof Error ? err.message : t.saveChordError);
         setStatusIsError(true);
       }
     },
-    [selectedSongId],
+    [selectedSongId, t.saveChordError],
   );
 
   const handleChangeKey = useCallback(
@@ -292,11 +313,11 @@ export function App() {
         setAnalysis(updated);
         await refreshSongs();
       } catch (err) {
-        setStatusMessage(err instanceof Error ? err.message : "No se pudo actualizar la tonalidad.");
+        setStatusMessage(err instanceof Error ? err.message : t.saveKeyError);
         setStatusIsError(true);
       }
     },
-    [refreshSongs, selectedSongId],
+    [refreshSongs, selectedSongId, t.saveKeyError],
   );
 
   const handleSendChat = useCallback(
@@ -318,25 +339,44 @@ export function App() {
         });
         setChatMessages((prev) => [...prev, { role: "model", content: response.answer }]);
       } catch (err) {
-        const detail =
-          err instanceof ApiError
-            ? err.detail
-            : "No se pudo conectar con la API. Comprueba que el backend FastAPI esté activo.";
+        const detail = err instanceof ApiError ? err.detail : t.chatNetworkError;
         setChatMessages((prev) => [...prev, { role: "error", content: detail }]);
       } finally {
         setChatSending(false);
       }
     },
-    [chatMessages, endBar, selectedSongId, startBar],
+    [chatMessages, endBar, selectedSongId, startBar, t.chatNetworkError],
   );
 
+  const handleAskAboutBar = useCallback(
+    (bar: BarAnalysis) => {
+      const chord = bar.user_chord ?? bar.selected_chord;
+      setStartBar(bar.bar);
+      setEndBar(bar.bar);
+      const q =
+        locale === "en"
+          ? `Explain bar #${bar.bar} (${chord}) in context: what is its harmonic function and how do the detected notes relate to it?`
+          : `Explícame el compás #${bar.bar} (${chord}) en contexto: ¿cuál es su función armónica y cómo encajan las notas detectadas?`;
+      void handleSendChat(q);
+    },
+    [handleSendChat, locale],
+  );
+
+  function handleEmptyUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file) void handleUploadFile(file);
+    event.target.value = "";
+  }
+
   return (
-    <div>
+    <div className="app-shell">
       <TopBar
         songs={songs}
         selectedSongId={selectedSongId}
         health={health}
         healthError={healthError}
+        autoFollow={autoFollow}
+        onToggleAutoFollow={setAutoFollow}
         onSelectSong={(id) => void loadSong(id)}
         onUploadFile={(file) => void handleUploadFile(file)}
         onDeleteSong={(id) => void handleDeleteSong(id)}
@@ -345,48 +385,76 @@ export function App() {
       <StatusBanner message={statusMessage} isError={statusIsError} />
 
       <main className="workspace">
-        <section className="panel">
+        <div className="studio-column">
           {!analysis ? (
-            <div>
-              <h2>Sube o selecciona una canción para empezar</h2>
-              <p>
-                Este frontend React consume exclusivamente la API REST (<code>/api/v1</code>) del
-                backend desacoplado.
-              </p>
-            </div>
+            <section className="surface-card empty-studio">
+              <span className="empty-icon-wrap" aria-hidden="true">
+                <Music2 size={26} />
+              </span>
+              <h2>{t.emptyTitle}</h2>
+              <p>{t.emptyBody}</p>
+              <label className="btn-primary">
+                <Upload size={16} aria-hidden="true" />
+                <span>{t.emptyCta}</span>
+                <input
+                  type="file"
+                  accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.opus,audio/*"
+                  hidden
+                  onChange={handleEmptyUpload}
+                />
+              </label>
+              <span className="empty-hint">{t.emptyHint}</span>
+            </section>
           ) : (
             <>
-              <SongMetaBar analysis={analysis} onChangeKey={(k) => void handleChangeKey(k)} />
+              <SongMetaBar
+                analysis={analysis}
+                startBar={startBar}
+                endBar={endBar}
+                playingBar={playingBar}
+                onChangeKey={(k) => void handleChangeKey(k)}
+                onSelectRange={handleSelectRange}
+              />
+
+              <BarGrid
+                bars={analysis.bars}
+                startBar={startBar}
+                endBar={endBar}
+                inspectedBar={inspectedBar}
+                playingBar={playingBar}
+                autoFollow={autoFollow}
+                onToggleAutoFollow={setAutoFollow}
+                onSelectBar={handleSelectBar}
+              />
+
+              {inspectedBarObj && (
+                <BarDetailDrawer
+                  bar={inspectedBarObj}
+                  fallbackBpm={analysis.bpm}
+                  onClose={() => setInspectedBar(null)}
+                  onSaveChord={handleSaveBarChord}
+                  onAskAboutBar={handleAskAboutBar}
+                />
+              )}
 
               <AudioPlayerBar
                 audioRef={audioRef}
                 audioUrl={getSongAudioUrl(analysis.song_id)}
+                durationHint={analysis.duration}
+                bars={analysis.bars}
                 startBar={startBar}
                 endBar={endBar}
+                playingBar={playingBar}
                 selectionBounds={selectionBounds}
                 loopActive={loopActive}
                 onTimeUpdate={handleTimeUpdate}
                 onToggleLoop={handleToggleLoop}
                 onClearSelection={handleClearSelection}
-              />
-
-              <SectionPills bars={analysis.bars} onSelectRange={handleSelectRange} />
-
-              <BarGrid
-                bars={analysis.bars}
-                fallbackBpm={analysis.bpm}
-                startBar={startBar}
-                endBar={endBar}
-                playingBar={playingBar}
-                editingBar={editingBar}
-                onSelectBar={handleSelectBar}
-                onStartEdit={setEditingBar}
-                onCancelEdit={() => setEditingBar(null)}
-                onSaveChord={handleSaveBarChord}
+                onJumpToBar={handleJumpToBar}
               />
             </>
           )}
-        </section>
+        </div>
 
         <TutorChat
           analysis={analysis}
