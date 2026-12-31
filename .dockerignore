@@ -1,0 +1,14 @@
+.git/
+.venv/
+.cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+salida*.json
+demix/
+frontend/node_modules/
+frontend/dist/
+.impeccable/mocks/
+.env
+frontend/.env
+frontend/.env.local
