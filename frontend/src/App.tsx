@@ -3,12 +3,15 @@ import { Music2, Upload } from "lucide-react";
 import {
   ApiError,
   deleteSong,
+  getConnectionConfig,
   getHealth,
+  getSettings,
   getSongAnalysis,
   getSongAudioUrl,
   getSongStatus,
   listSongs,
   sendChatMessage,
+  setConnectionConfig,
   updateBarChord,
   updateSongKey,
   uploadSong,
@@ -16,7 +19,9 @@ import {
 import type {
   BarAnalysis,
   ChatMessage,
+  ConnectionConfig,
   HealthResponse,
+  PublicSettings,
   SongAnalysis,
   SongSummary,
   UiChatMessage,
@@ -24,6 +29,7 @@ import type {
 import { AudioPlayerBar, type SelectionBounds } from "./components/AudioPlayerBar";
 import { BarDetailDrawer } from "./components/BarDetailDrawer";
 import { BarGrid } from "./components/BarGrid";
+import { SettingsModal } from "./components/SettingsModal";
 import { SongMetaBar } from "./components/SongMetaBar";
 import { StatusBanner } from "./components/StatusBanner";
 import { TopBar } from "./components/TopBar";
@@ -32,6 +38,10 @@ import { useI18n } from "./i18n/I18nContext";
 
 export function App() {
   const { locale, t } = useI18n();
+
+  const [connection, setConnection] = useState<ConnectionConfig>(() => getConnectionConfig());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
@@ -72,24 +82,50 @@ export function App() {
     }
   }, []);
 
+  const refreshBackend = useCallback(async () => {
+    try {
+      const [h, cfg] = await Promise.all([getHealth(), getSettings().catch(() => null)]);
+      setHealth(h);
+      setHealthError(false);
+      if (cfg) setSettings(cfg);
+    } catch {
+      setHealth(null);
+      setHealthError(true);
+      setSettings(null);
+    }
+    await refreshSongs();
+  }, [refreshSongs]);
+
   useEffect(() => {
-    let active = true;
-    getHealth()
-      .then((res) => {
-        if (!active) return;
-        setHealth(res);
-        setHealthError(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setHealthError(true);
-      });
-    void refreshSongs();
+    void refreshBackend();
     return () => {
-      active = false;
       stopPolling();
     };
-  }, [refreshSongs, stopPolling]);
+  }, [connection, refreshBackend, stopPolling]);
+
+  const handleConnectionChange = useCallback(
+    (next: ConnectionConfig) => {
+      stopPolling();
+      const saved = setConnectionConfig(next);
+      setConnection(saved);
+      setSelectedSongId(null);
+      setAnalysis(null);
+      setSongs([]);
+      setChatMessages([]);
+      setStatusMessage(null);
+    },
+    [stopPolling],
+  );
+
+  const handleSettingsUpdated = useCallback((next: PublicSettings) => {
+    setSettings(next);
+    void getHealth()
+      .then((h) => {
+        setHealth(h);
+        setHealthError(false);
+      })
+      .catch(() => {});
+  }, []);
 
   const selectionBounds = useMemo<SelectionBounds | null>(() => {
     if (!analysis || startBar === null || endBar === null) return null;
@@ -176,7 +212,9 @@ export function App() {
       setStatusMessage(t.uploadingFile(file.name));
       setStatusIsError(false);
       try {
-        const job = await uploadSong(file);
+        const job = await uploadSong(file, {
+          profile: settings?.analysis_profile,
+        });
         await refreshSongs();
         setSelectedSongId(job.song_id);
         if (job.status === "ready") {
@@ -193,7 +231,7 @@ export function App() {
         setStatusIsError(true);
       }
     },
-    [loadSong, pollStatus, refreshSongs, t],
+    [loadSong, pollStatus, refreshSongs, settings?.analysis_profile, t],
   );
 
   const handleDeleteSong = useCallback(
@@ -375,10 +413,24 @@ export function App() {
         selectedSongId={selectedSongId}
         health={health}
         healthError={healthError}
-        autoFollow={autoFollow}
-        onToggleAutoFollow={setAutoFollow}
+        connection={connection}
+        onOpenSettings={() => setSettingsOpen(true)}
         onSelectSong={(id) => void loadSong(id)}
         onUploadFile={(file) => void handleUploadFile(file)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        health={health}
+        healthError={healthError}
+        settings={settings}
+        connection={connection}
+        autoFollow={autoFollow}
+        selectedSongId={selectedSongId}
+        onToggleAutoFollow={setAutoFollow}
+        onConnectionChange={handleConnectionChange}
+        onSettingsUpdated={handleSettingsUpdated}
         onDeleteSong={(id) => void handleDeleteSong(id)}
       />
 

@@ -24,6 +24,7 @@ def analyze_structure(
     work_dir: Path,
     identifier: str = "track",
     device: str = "cpu",
+    model: str = "harmonix-all",
 ) -> StructureAnalysis:
     """Run all-in-one-infer reusing already-separated Demucs stems."""
     import allin1_infer
@@ -43,6 +44,7 @@ def analyze_structure(
 
     result = allin1_infer.analyze(
         stems_input=stems_input,
+        model=model,
         device=device,
         demix_dir=demix_dir,
         spec_dir=spec_dir,

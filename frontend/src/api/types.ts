@@ -1,11 +1,67 @@
 export type ChordBackend = "cqt" | "chordino" | "auto";
 export type JobState = "queued" | "running" | "ready" | "error";
+export type AnalysisProfile = "fast" | "max";
+export type DeviceMode = "auto" | "cuda" | "cpu";
+export type ProcessingMode = "local" | "remote";
+export type LLMProvider =
+  | "gemini"
+  | "anthropic"
+  | "openai"
+  | "openrouter"
+  | "deepseek"
+  | "openai_compatible";
+
+export interface ConnectionConfig {
+  mode: ProcessingMode;
+  remoteUrl: string;
+}
+
+export interface ProviderPublicInfo {
+  id: LLMProvider;
+  label: string;
+  default_model: string;
+  suggested_models: string[];
+  env_var: string;
+  default_base_url: string | null;
+  requires_base_url: boolean;
+  has_api_key: boolean;
+  key_source: "stored" | "env" | "none";
+  key_hint: string | null;
+}
+
+export interface PublicSettings {
+  analysis_profile: AnalysisProfile;
+  device: DeviceMode;
+  detected_device: "cuda" | "cpu";
+  gpu_name: string | null;
+  llm_provider: LLMProvider;
+  llm_model: string;
+  llm_base_url: string | null;
+  providers: ProviderPublicInfo[];
+}
+
+export interface SettingsUpdate {
+  analysis_profile?: AnalysisProfile;
+  device?: DeviceMode;
+  llm_provider?: LLMProvider;
+  llm_model?: string;
+  llm_base_url?: string | null;
+  api_key?: string;
+  api_key_provider?: LLMProvider;
+  clear_api_key?: boolean;
+}
 
 export interface HealthResponse {
   status: string;
   version: string;
   model: string;
   gemini_configured: boolean;
+  provider?: string;
+  llm_configured?: boolean;
+  analysis_profile?: AnalysisProfile;
+  device?: DeviceMode;
+  detected_device?: "cuda" | "cpu";
+  gpu_name?: string | null;
 }
 
 export interface JobStatus {

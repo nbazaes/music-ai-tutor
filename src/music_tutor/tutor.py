@@ -57,18 +57,19 @@ class ChatMessage(BaseModel):
 
 
 class TutorResponse(BaseModel):
-    """Structured response from the Gemini music tutor."""
+    """Structured response from the AI music tutor."""
 
     model_config = ConfigDict(frozen=True)
 
     answer: str
     model: str
+    provider: str = "gemini"
     bar_range: tuple[int, int] | None = None
     uncertain_bars: list[int] = Field(default_factory=list)
 
 
 class TutorAPIError(RuntimeError):
-    """User-friendly error raised when the Gemini API fails or is unavailable."""
+    """User-friendly error raised when an LLM API fails or is unavailable."""
 
     def __init__(self, message: str, *, status_code: int = 502) -> None:
         super().__init__(message)
@@ -326,6 +327,269 @@ class GeminiMusicTutor:
         return TutorResponse(
             answer=answer_text,
             model=self.model,
+            provider="gemini",
             bar_range=bar_range,
             uncertain_bars=uncertain_bars,
         )
+
+
+def _friendly_http_provider_error(
+    provider_label: str,
+    model: str,
+    status_code: int,
+    detail: str = "",
+) -> TutorAPIError:
+    """Translate HTTP status codes from OpenAI/Anthropic/OpenRouter/DeepSeek into clear Spanish errors."""
+    if status_code in (401, 403):
+        return TutorAPIError(
+            f"La API key de {provider_label} no es válida o no tiene permisos para '{model}'. "
+            "Revísala en Ajustes.",
+            status_code=401,
+        )
+    if status_code == 404:
+        return TutorAPIError(
+            f"El modelo '{model}' o el endpoint de {provider_label} no fue encontrado (404). "
+            "Revisa el nombre del modelo en Ajustes.",
+            status_code=404,
+        )
+    if status_code == 429:
+        return TutorAPIError(
+            f"Se alcanzó el límite de peticiones o cuota de {provider_label} ({model}, error 429). "
+            "Espera un momento o revisa tu saldo/cuota.",
+            status_code=429,
+        )
+    if status_code in (500, 502, 503, 504):
+        return TutorAPIError(
+            f"{provider_label} ({model}) está temporalmente saturado o no disponible ({status_code}). "
+            "Inténtalo de nuevo en unos segundos.",
+            status_code=503,
+        )
+    suffix = f": {detail[:180]}" if detail else ""
+    return TutorAPIError(
+        f"{provider_label} devolvió un error HTTP {status_code}{suffix}",
+        status_code=502,
+    )
+
+
+def _build_chat_messages(
+    context: dict[str, Any],
+    question: str,
+    history: list[ChatMessage] | None = None,
+) -> list[dict[str, str]]:
+    """Build standard role/content chat messages (user/assistant) with grounded analysis JSON."""
+    context_json = json.dumps(context, ensure_ascii=False, indent=2)
+    context_block = (
+        "Datos del análisis armónico (JSON; única fuente válida de notas y acordes detectados):\n"
+        f"```json\n{context_json}\n```"
+    )
+
+    messages: list[dict[str, str]] = []
+    prior = list(history or [])
+    if not prior:
+        messages.append(
+            {
+                "role": "user",
+                "content": f"{context_block}\n\nPregunta del estudiante:\n{question.strip()}",
+            }
+        )
+        return messages
+
+    first_attached = False
+    for msg in prior:
+        role = "assistant" if msg.role == "model" else "user"
+        text = msg.content
+        if role == "user" and not first_attached:
+            text = f"{context_block}\n\n{text}"
+            first_attached = True
+        messages.append({"role": role, "content": text})
+
+    follow_up = question.strip()
+    if not first_attached:
+        follow_up = f"{context_block}\n\nPregunta del estudiante:\n{follow_up}"
+    messages.append({"role": "user", "content": follow_up})
+    return messages
+
+
+class MultiProviderMusicTutor:
+    """Multi-provider harmonic AI tutor supporting Gemini, Claude, OpenAI, OpenRouter, DeepSeek & custom."""
+
+    def __init__(
+        self,
+        *,
+        provider: str = "gemini",
+        model: str | None = None,
+        api_key: str = "",
+        base_url: str | None = None,
+        timeout: float = 90.0,
+        http_client: Any | None = None,
+    ) -> None:
+        from music_tutor.settings import PROVIDER_SPECS
+
+        self.provider = provider if provider in PROVIDER_SPECS else "gemini"
+        spec = PROVIDER_SPECS[self.provider]  # type: ignore[index]
+        self.provider_label = spec.label
+        self.model = (model or spec.default_model).strip()
+        self.api_key = api_key.strip()
+        self.base_url = (base_url or spec.default_base_url or "").strip().rstrip("/")
+        self.timeout = timeout
+        self._http_client = http_client
+
+    def ask(
+        self,
+        analysis: SongAnalysis,
+        question: str,
+        *,
+        start_bar: int | None = None,
+        end_bar: int | None = None,
+        history: list[ChatMessage] | None = None,
+        override_key: str | None = None,
+    ) -> TutorResponse:
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        if self.provider == "gemini":
+            gemini = GeminiMusicTutor(api_key=self.api_key, model=self.model)
+            return gemini.ask(
+                analysis,
+                clean_question,
+                start_bar=start_bar,
+                end_bar=end_bar,
+                history=history,
+                override_key=override_key,
+            )
+
+        if not self.api_key and self.provider != "openai_compatible":
+            raise RuntimeError(
+                f"Falta la API key para {self.provider_label}. "
+                "Configúrala en Ajustes o define la variable de entorno correspondiente."
+            )
+
+        context, bar_range, uncertain_bars = build_analysis_context(
+            analysis,
+            start_bar=start_bar,
+            end_bar=end_bar,
+            override_key=override_key,
+        )
+        messages = _build_chat_messages(context, clean_question, history=history)
+
+        if self.provider == "anthropic":
+            answer_text = self._call_anthropic(messages)
+        else:
+            answer_text = self._call_openai_compatible(messages)
+
+        if not answer_text:
+            raise TutorAPIError(
+                f"{self.provider_label} devolvió una respuesta vacía. Intenta de nuevo.",
+                status_code=502,
+            )
+
+        return TutorResponse(
+            answer=answer_text,
+            model=self.model,
+            provider=self.provider,
+            bar_range=bar_range,
+            uncertain_bars=uncertain_bars,
+        )
+
+    def _post_json(self, url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        import httpx
+
+        try:
+            if self._http_client is not None:
+                response = self._http_client.post(url, headers=headers, json=payload, timeout=self.timeout)
+            else:
+                with httpx.Client(timeout=self.timeout) as client:
+                    response = client.post(url, headers=headers, json=payload)
+        except Exception as exc:
+            raise TutorAPIError(
+                f"No se pudo conectar con {self.provider_label} ({type(exc).__name__}). "
+                "Revisa tu conexión o la URL configurada.",
+                status_code=502,
+            ) from exc
+
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                err_json = response.json()
+                if isinstance(err_json, dict):
+                    err_obj = err_json.get("error")
+                    if isinstance(err_obj, dict):
+                        detail = str(err_obj.get("message") or "")
+                    elif isinstance(err_obj, str):
+                        detail = err_obj
+            except Exception:
+                detail = response.text[:200]
+            raise _friendly_http_provider_error(
+                self.provider_label, self.model, response.status_code, detail
+            )
+
+        try:
+            data = response.json()
+        except Exception as exc:
+            raise TutorAPIError(
+                f"Respuesta inválida (no JSON) desde {self.provider_label}.",
+                status_code=502,
+            ) from exc
+        return data if isinstance(data, dict) else {}
+
+    def _call_anthropic(self, messages: list[dict[str, str]]) -> str:
+        base = self.base_url or "https://api.anthropic.com"
+        url = f"{base}/v1/messages" if not base.endswith("/v1/messages") else base
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "max_tokens": 2048,
+            "system": TUTOR_SYSTEM_PROMPT,
+            "messages": messages,
+        }
+        data = self._post_json(url, headers, payload)
+        blocks = data.get("content") or []
+        parts = [
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return "\n".join(p for p in parts if p).strip()
+
+    def _call_openai_compatible(self, messages: list[dict[str, str]]) -> str:
+        if not self.base_url:
+            raise TutorAPIError(
+                f"Falta configurar la URL base (Base URL) para {self.provider_label}.",
+                status_code=400,
+            )
+        url = (
+            self.base_url
+            if self.base_url.endswith("/chat/completions")
+            else f"{self.base_url}/chat/completions"
+        )
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.provider == "openrouter":
+            headers["HTTP-Referer"] = "https://github.com/nbazaes/music-ai-tutor"
+            headers["X-Title"] = "Music AI Tutor"
+
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": TUTOR_SYSTEM_PROMPT}, *messages],
+        }
+        data = self._post_json(url, headers, payload)
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return ""
+        msg = choices[0].get("message") or {}
+        content = msg.get("content") if isinstance(msg, dict) else ""
+        if isinstance(content, list):
+            parts = [
+                str(item.get("text", ""))
+                for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            return "\n".join(p for p in parts if p).strip()
+        return str(content or "").strip()
+

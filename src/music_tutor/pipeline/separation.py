@@ -22,12 +22,30 @@ class SeparatedStems:
 
 
 def _save_tensor_wav(tensor, out_path: Path, sample_rate: int) -> None:
-    """Write a PyTorch (channels, samples) or (samples,) tensor to float32 WAV."""
+    """Write a PyTorch (channels, samples) or (samples,) tensor to PCM_16 WAV."""
     arr = tensor.detach().cpu().numpy().astype(np.float32)
+    arr = np.clip(arr, -1.0, 1.0)
     if arr.ndim == 2:
         arr = arr.T  # soundfile expects (samples, channels)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(out_path), arr, sample_rate)
+    sf.write(str(out_path), arr, sample_rate, subtype="PCM_16")
+
+
+def _build_separator(model: str, device: str, overlap: float | None = None):
+    """Instantiate DemucsSeparator passing overlap only if supported by the installed version."""
+    import inspect
+
+    from demucs_infer import DemucsSeparator
+
+    kwargs: dict[str, object] = {"model": model, "device": device}
+    if overlap is not None:
+        try:
+            sig = inspect.signature(DemucsSeparator.__init__)
+            if "overlap" in sig.parameters:
+                kwargs["overlap"] = overlap
+        except (TypeError, ValueError):
+            pass
+    return DemucsSeparator(**kwargs)  # type: ignore[arg-type]
 
 
 def separate_stems(
@@ -35,6 +53,7 @@ def separate_stems(
     stems_dir: Path,
     model: str = "htdemucs",
     device: str = "cpu",
+    overlap: float | None = None,
     use_cache: bool = True,
 ) -> SeparatedStems:
     """Separate an audio file into bass, drums, other, vocals, and harmonic (bass+other)."""
@@ -53,10 +72,14 @@ def separate_stems(
             sample_rate=info.samplerate,
         )
 
-    from demucs_infer import DemucsSeparator
-
     stems_dir.mkdir(parents=True, exist_ok=True)
-    separator = DemucsSeparator(model=model, device=device)
+    try:
+        separator = _build_separator(model=model, device=device, overlap=overlap)
+    except Exception:
+        if model != "htdemucs":
+            separator = _build_separator(model="htdemucs", device=device, overlap=overlap)
+        else:
+            raise
     try:
         _, stems = separator.separate(str(audio_path))
         sr = int(separator.samplerate)

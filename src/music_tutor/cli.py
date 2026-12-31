@@ -64,6 +64,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Fijar tonalidad manualmente (p. ej. 'C# minor', 'C#m', 'Eb major').",
     )
     analyze_p.add_argument(
+        "--profile",
+        choices=("fast", "max"),
+        default="max",
+        help="Perfil de calidad/velocidad: 'fast' (ligero, más rápido) o 'max' (máxima precisión).",
+    )
+    analyze_p.add_argument(
+        "--device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="Dispositivo de cómputo (default: auto detecta CUDA si está disponible).",
+    )
+    analyze_p.add_argument(
         "--no-cache",
         action="store_true",
         help="Force recomputation even if cached analysis exists.",
@@ -243,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
             chord_backend=args.chord_backend,
             cache_root=args.cache_dir,
             use_cache=not args.no_cache,
+            device=args.device,
+            profile=args.profile,
             override_key=args.override_key,
             on_progress=lambda msg: print(f"[pipeline] {msg}", flush=True),
         )

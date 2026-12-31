@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import threading
 from collections.abc import Callable
@@ -16,10 +17,23 @@ from music_tutor.cache import DEFAULT_CACHE_DIR
 from music_tutor.models import SongAnalysis
 from music_tutor.pipeline.chords import ChordBackend
 from music_tutor.pipeline.runner import analyze_song
+from music_tutor.settings import (
+    AnalysisProfile,
+    PublicSettings,
+    SettingsStore,
+    SettingsUpdate,
+    detect_hardware,
+)
 from music_tutor.storage import JobStatus, SongStore, SongSummary
-from music_tutor.tutor import ChatMessage, GeminiMusicTutor, TutorAPIError, TutorResponse
+from music_tutor.tutor import (
+    ChatMessage,
+    GeminiMusicTutor,
+    MultiProviderMusicTutor,
+    TutorAPIError,
+    TutorResponse,
+)
 
-API_VERSION = "0.2.0"
+API_VERSION = "0.3.0"
 API_PREFIX = "/api/v1"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 DEFAULT_CORS_ORIGINS = [
@@ -41,12 +55,18 @@ class ApiInfoResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Backend health and Gemini availability."""
+    """Backend health, hardware capabilities, and active LLM availability."""
 
     status: str
     version: str
     model: str
     gemini_configured: bool
+    provider: str = "gemini"
+    llm_configured: bool = False
+    analysis_profile: AnalysisProfile = "max"
+    device: str = "auto"
+    detected_device: str = "cpu"
+    gpu_name: str | None = None
 
 
 class UpdateBarChordRequest(BaseModel):
@@ -79,7 +99,8 @@ def _resolve_cors_origins(explicit_origins: list[str] | None) -> list[str]:
 def create_app(
     *,
     store: SongStore | None = None,
-    tutor: GeminiMusicTutor | None = None,
+    settings_store: SettingsStore | None = None,
+    tutor: GeminiMusicTutor | MultiProviderMusicTutor | None = None,
     analyzer: Callable[..., SongAnalysis] | None = None,
     cache_root: Path = DEFAULT_CACHE_DIR,
     cors_origins: list[str] | None = None,
@@ -90,7 +111,7 @@ def create_app(
         version=API_VERSION,
         description=(
             "API REST desacoplada para análisis armónico por compás, reproducción de audio "
-            "con soporte HTTP Range y tutor de armonía con Gemini. Lista para clientes web y móviles."
+            "con soporte HTTP Range y tutor de armonía multi-LLM. Lista para clientes web y móviles."
         ),
     )
 
@@ -105,8 +126,10 @@ def create_app(
     )
 
     song_store = store or SongStore(root_dir=cache_root / "web_songs")
-    music_tutor = tutor or GeminiMusicTutor()
+    cfg_store = settings_store or SettingsStore(root_dir=cache_root)
+    injected_tutor = tutor
     run_analyzer = analyzer or analyze_song
+    analysis_lock = threading.Semaphore(1)
 
     @app.get("/", response_model=ApiInfoResponse, tags=["system"])
     def root_info() -> ApiInfoResponse:
@@ -122,12 +145,37 @@ def create_app(
 
     @api.get("/health", response_model=HealthResponse, tags=["system"])
     def health() -> HealthResponse:
+        detected_device, gpu_name = detect_hardware()
+        pub = cfg_store.get_public_settings()
+        if injected_tutor is not None:
+            model = injected_tutor.model
+            provider = getattr(injected_tutor, "provider", "gemini")
+            configured = bool(
+                getattr(injected_tutor, "api_key", "") or os.environ.get("GEMINI_API_KEY")
+            )
+        else:
+            provider, model, _, api_key = cfg_store.get_active_llm()
+            configured = bool(api_key) or provider == "openai_compatible"
         return HealthResponse(
             status="ok",
             version=API_VERSION,
-            model=music_tutor.model,
-            gemini_configured=bool(music_tutor.api_key or os.environ.get("GEMINI_API_KEY")),
+            model=model,
+            gemini_configured=configured,
+            provider=provider,
+            llm_configured=configured,
+            analysis_profile=pub.analysis_profile,
+            device=pub.device,
+            detected_device=detected_device,
+            gpu_name=gpu_name,
         )
+
+    @api.get("/settings", response_model=PublicSettings, tags=["settings"])
+    def get_settings() -> PublicSettings:
+        return cfg_store.get_public_settings()
+
+    @api.put("/settings", response_model=PublicSettings, tags=["settings"])
+    def put_settings(payload: SettingsUpdate) -> PublicSettings:
+        return cfg_store.update_settings(payload)
 
     @api.get("/songs", response_model=list[SongSummary], tags=["songs"])
     def list_songs() -> list[SongSummary]:
@@ -139,6 +187,7 @@ def create_app(
         audio_path: Path,
         chord_backend: ChordBackend,
         override_key: str | None,
+        profile: AnalysisProfile,
     ) -> None:
         try:
             def _on_progress(msg: str) -> None:
@@ -151,26 +200,37 @@ def create_app(
                     )
                 )
 
-            _on_progress("Iniciando análisis...")
-            analysis = run_analyzer(
-                audio_path=audio_path,
-                chord_backend=chord_backend,
-                cache_root=cache_root,
-                use_cache=True,
-                override_key=override_key,
-                on_progress=_on_progress,
-            )
-            # Keep uploaded original filename and hashed song_id aligned
-            aligned = analysis.model_copy(update={"song_id": song_id, "filename": filename})
-            song_store.save_analysis(aligned)
-            song_store.set_status(
-                JobStatus(
-                    song_id=song_id,
-                    filename=filename,
-                    status="ready",
-                    progress="Análisis completado.",
+            with analysis_lock:
+                _on_progress("Iniciando análisis...")
+                kwargs: dict[str, object] = {
+                    "audio_path": audio_path,
+                    "chord_backend": chord_backend,
+                    "cache_root": cache_root,
+                    "use_cache": True,
+                    "override_key": override_key,
+                    "on_progress": _on_progress,
+                }
+                try:
+                    sig = inspect.signature(run_analyzer)
+                    if "profile" in sig.parameters:
+                        kwargs["profile"] = profile
+                    if "device" in sig.parameters:
+                        kwargs["device"] = cfg_store.get_device()
+                except (TypeError, ValueError):
+                    pass
+
+                analysis = run_analyzer(**kwargs)
+                # Keep uploaded original filename and hashed song_id aligned
+                aligned = analysis.model_copy(update={"song_id": song_id, "filename": filename})
+                song_store.save_analysis(aligned)
+                song_store.set_status(
+                    JobStatus(
+                        song_id=song_id,
+                        filename=filename,
+                        status="ready",
+                        progress="Análisis completado.",
+                    )
                 )
-            )
         except Exception as exc:
             song_store.set_status(
                 JobStatus(
@@ -187,6 +247,7 @@ def create_app(
         file: UploadFile = File(...),
         chord_backend: ChordBackend = Form("cqt"),
         override_key: str | None = Form(None),
+        profile: AnalysisProfile | None = Form(None),
     ) -> JobStatus:
         filename = file.filename or "audio.wav"
         content = await file.read()
@@ -218,9 +279,10 @@ def create_app(
         song_store.set_status(queued)
 
         clean_key = override_key.strip() if override_key and override_key.strip() else None
+        effective_profile = profile or cfg_store.get_analysis_profile()
         worker = threading.Thread(
             target=_run_analysis_worker,
-            args=(song_id, filename, audio_path, chord_backend, clean_key),
+            args=(song_id, filename, audio_path, chord_backend, clean_key, effective_profile),
             daemon=True,
         )
         worker.start()
@@ -297,8 +359,19 @@ def create_app(
         if analysis is None:
             raise HTTPException(status_code=404, detail="Análisis no encontrado.")
 
+        if injected_tutor is not None:
+            active_tutor = injected_tutor
+        else:
+            provider, model, base_url, api_key = cfg_store.get_active_llm()
+            active_tutor = MultiProviderMusicTutor(
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+            )
+
         try:
-            return music_tutor.ask(
+            return active_tutor.ask(
                 analysis,
                 payload.question,
                 start_bar=payload.start_bar,
