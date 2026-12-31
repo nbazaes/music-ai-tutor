@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -32,6 +33,22 @@ class JobStatus(BaseModel):
     status: Literal["queued", "running", "ready", "error"]
     progress: str = ""
     error: str | None = None
+
+
+class SongSummary(BaseModel):
+    """Summary metadata for a stored song returned by list endpoints."""
+
+    model_config = ConfigDict(frozen=True)
+
+    song_id: str
+    filename: str
+    status: Literal["queued", "running", "ready", "error"]
+    progress: str = ""
+    error: str | None = None
+    bpm: float | None = None
+    key: str | None = None
+    bars_count: int | None = None
+    duration: float | None = None
 
 
 def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysis:
@@ -167,9 +184,9 @@ class SongStore:
             return None
         return SongAnalysis.model_validate_json(analysis_file.read_text(encoding="utf-8"))
 
-    def list_songs(self) -> list[dict[str, Any]]:
+    def list_songs(self) -> list[SongSummary]:
         """List all stored songs sorted by most recently updated."""
-        items: list[tuple[float, dict[str, Any]]] = []
+        items: list[tuple[float, SongSummary]] = []
         if not self.root_dir.exists():
             return []
         for entry in self.root_dir.iterdir():
@@ -182,16 +199,29 @@ class SongStore:
                 status = JobStatus.model_validate_json(status_file.read_text(encoding="utf-8"))
             except Exception:
                 continue
-            summary: dict[str, Any] = status.model_dump(mode="json")
             analysis = self.get_analysis(status.song_id)
-            if analysis is not None:
-                summary["bpm"] = analysis.bpm
-                summary["key"] = analysis.key.key
-                summary["bars_count"] = len(analysis.bars)
-                summary["duration"] = analysis.duration
+            summary = SongSummary(
+                song_id=status.song_id,
+                filename=status.filename,
+                status=status.status,
+                progress=status.progress,
+                error=status.error,
+                bpm=analysis.bpm if analysis is not None else None,
+                key=analysis.key.key if analysis is not None else None,
+                bars_count=len(analysis.bars) if analysis is not None else None,
+                duration=analysis.duration if analysis is not None else None,
+            )
             items.append((status_file.stat().st_mtime, summary))
         items.sort(key=lambda pair: pair[0], reverse=True)
         return [item for _, item in items]
+
+    def delete_song(self, song_id: str) -> bool:
+        """Delete a stored song directory and all its associated files."""
+        sdir = self._song_dir(song_id)
+        if not sdir.exists():
+            return False
+        shutil.rmtree(sdir)
+        return True
 
     def update_bar_chord(self, song_id: str, bar_number: int, user_chord: str | None) -> SongAnalysis:
         """Set or clear a manual chord correction on a specific bar (immutably)."""

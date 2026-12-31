@@ -90,10 +90,21 @@ def _build_parser() -> argparse.ArgumentParser:
 
     serve_p = subparsers.add_parser(
         "serve",
-        help="Levantar el servidor local FastAPI + interfaz web.",
+        help="Levantar el servidor API REST desacoplado (FastAPI).",
     )
-    serve_p.add_argument("--host", type=str, default="127.0.0.1", help="Host local (default: 127.0.0.1).")
+    serve_p.add_argument("--host", type=str, default="127.0.0.1", help="Host local (default: 127.0.0.1; usa 0.0.0.0 para LAN/Android).")
     serve_p.add_argument("--port", type=int, default=8000, help="Puerto local (default: 8000).")
+    serve_p.add_argument(
+        "--cors-origins",
+        type=str,
+        default=None,
+        help="Orígenes CORS permitidos separados por coma (o '*' para todos). Sobrescribe CORS_ORIGINS.",
+    )
+    serve_p.add_argument(
+        "--reload",
+        action="store_true",
+        help="Activar recarga automática en desarrollo.",
+    )
     return parser
 
 
@@ -269,10 +280,13 @@ def main(argv: list[str] | None = None) -> int:
         return _run_chat(analysis, tutor, start_bar, end_bar, args.override_key)
 
     if args.command == "serve":
+        import os
         import uvicorn
 
-        print(f"Iniciando Music AI Tutor en http://{args.host}:{args.port}")
-        uvicorn.run("music_tutor.server:app", host=args.host, port=args.port)
+        if args.cors_origins:
+            os.environ["CORS_ORIGINS"] = args.cors_origins
+        print(f"Iniciando Music AI Tutor API en http://{args.host}:{args.port} (docs: /docs)")
+        uvicorn.run("music_tutor.server:app", host=args.host, port=args.port, reload=args.reload)
         return 0
 
     return 0

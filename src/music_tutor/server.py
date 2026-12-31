@@ -1,4 +1,4 @@
-"""FastAPI local backend serving the analysis API, audio streaming, and web UI."""
+"""Decoupled FastAPI REST backend for Music AI Tutor (web & mobile clients)."""
 
 from __future__ import annotations
 
@@ -6,22 +6,47 @@ import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from music_tutor.cache import DEFAULT_CACHE_DIR
 from music_tutor.models import SongAnalysis
 from music_tutor.pipeline.chords import ChordBackend
 from music_tutor.pipeline.runner import analyze_song
-from music_tutor.storage import JobStatus, SongStore
+from music_tutor.storage import JobStatus, SongStore, SongSummary
 from music_tutor.tutor import ChatMessage, GeminiMusicTutor, TutorAPIError, TutorResponse
 
-STATIC_DIR = Path(__file__).parent / "static"
+API_VERSION = "0.2.0"
+API_PREFIX = "/api/v1"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
+
+class ApiInfoResponse(BaseModel):
+    """Discovery metadata returned at the API root."""
+
+    name: str
+    version: str
+    api_prefix: str
+    docs_url: str
+    openapi_url: str
+
+
+class HealthResponse(BaseModel):
+    """Backend health and Gemini availability."""
+
+    status: str
+    version: str
+    model: str
+    gemini_configured: bool
 
 
 class UpdateBarChordRequest(BaseModel):
@@ -40,39 +65,72 @@ class ChatRequest(BaseModel):
     override_key: str | None = None
 
 
+def _resolve_cors_origins(explicit_origins: list[str] | None) -> list[str]:
+    if explicit_origins is not None:
+        return explicit_origins
+    env_val = os.environ.get("CORS_ORIGINS", "").strip()
+    if not env_val:
+        return list(DEFAULT_CORS_ORIGINS)
+    if env_val == "*":
+        return ["*"]
+    return [origin.strip() for origin in env_val.split(",") if origin.strip()]
+
+
 def create_app(
     *,
     store: SongStore | None = None,
     tutor: GeminiMusicTutor | None = None,
     analyzer: Callable[..., SongAnalysis] | None = None,
     cache_root: Path = DEFAULT_CACHE_DIR,
+    cors_origins: list[str] | None = None,
 ) -> FastAPI:
-    """Create and configure the FastAPI application."""
-    app = FastAPI(title="Music AI Tutor", version="0.1.0")
+    """Create and configure the decoupled FastAPI REST API application."""
+    app = FastAPI(
+        title="Music AI Tutor API",
+        version=API_VERSION,
+        description=(
+            "API REST desacoplada para análisis armónico por compás, reproducción de audio "
+            "con soporte HTTP Range y tutor de armonía con Gemini. Lista para clientes web y móviles."
+        ),
+    )
+
+    allowed_origins = _resolve_cors_origins(cors_origins)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
+    )
+
     song_store = store or SongStore(root_dir=cache_root / "web_songs")
     music_tutor = tutor or GeminiMusicTutor()
     run_analyzer = analyzer or analyze_song
 
-    if STATIC_DIR.exists():
-        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    @app.get("/", response_model=ApiInfoResponse, tags=["system"])
+    def root_info() -> ApiInfoResponse:
+        return ApiInfoResponse(
+            name="Music AI Tutor API",
+            version=API_VERSION,
+            api_prefix=API_PREFIX,
+            docs_url="/docs",
+            openapi_url="/openapi.json",
+        )
 
-    @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        index_file = STATIC_DIR / "index.html"
-        if not index_file.exists():
-            raise HTTPException(status_code=404, detail="Frontend no encontrado.")
-        return FileResponse(str(index_file))
+    api = APIRouter(prefix=API_PREFIX)
 
-    @app.get("/api/health")
-    def health() -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "model": music_tutor.model,
-            "gemini_configured": bool(music_tutor.api_key or os.environ.get("GEMINI_API_KEY")),
-        }
+    @api.get("/health", response_model=HealthResponse, tags=["system"])
+    def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            version=API_VERSION,
+            model=music_tutor.model,
+            gemini_configured=bool(music_tutor.api_key or os.environ.get("GEMINI_API_KEY")),
+        )
 
-    @app.get("/api/songs")
-    def list_songs() -> list[dict[str, Any]]:
+    @api.get("/songs", response_model=list[SongSummary], tags=["songs"])
+    def list_songs() -> list[SongSummary]:
         return song_store.list_songs()
 
     def _run_analysis_worker(
@@ -124,12 +182,12 @@ def create_app(
                 )
             )
 
-    @app.post("/api/songs", status_code=202)
+    @api.post("/songs", status_code=202, response_model=JobStatus, tags=["songs"])
     async def upload_song(
         file: UploadFile = File(...),
         chord_backend: ChordBackend = Form("cqt"),
         override_key: str | None = Form(None),
-    ) -> dict[str, Any]:
+    ) -> JobStatus:
         filename = file.filename or "audio.wav"
         content = await file.read()
         if len(content) > MAX_UPLOAD_BYTES:
@@ -149,7 +207,7 @@ def create_app(
                 progress="Cargado desde caché local.",
             )
             song_store.set_status(ready)
-            return ready.model_dump(mode="json")
+            return ready
 
         queued = JobStatus(
             song_id=song_id,
@@ -166,29 +224,39 @@ def create_app(
             daemon=True,
         )
         worker.start()
-        return queued.model_dump(mode="json")
+        return queued
 
-    @app.get("/api/songs/{song_id}/status")
-    def get_song_status(song_id: str) -> dict[str, Any]:
+    @api.get("/songs/{song_id}/status", response_model=JobStatus, tags=["songs"])
+    def get_song_status(song_id: str) -> JobStatus:
         try:
             status = song_store.get_status(song_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if status is None:
             raise HTTPException(status_code=404, detail="Canción no encontrada.")
-        return status.model_dump(mode="json")
+        return status
 
-    @app.get("/api/songs/{song_id}")
-    def get_song_analysis(song_id: str) -> dict[str, Any]:
+    @api.get("/songs/{song_id}", response_model=SongAnalysis, tags=["analysis"])
+    def get_song_analysis(song_id: str) -> SongAnalysis:
         try:
             analysis = song_store.get_analysis(song_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if analysis is None:
             raise HTTPException(status_code=404, detail="Análisis no disponible todavía.")
-        return analysis.model_dump(mode="json")
+        return analysis
 
-    @app.get("/api/songs/{song_id}/audio")
+    @api.delete("/songs/{song_id}", status_code=204, tags=["songs"])
+    def delete_song(song_id: str) -> Response:
+        try:
+            deleted = song_store.delete_song(song_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Canción no encontrada.")
+        return Response(status_code=204)
+
+    @api.get("/songs/{song_id}/audio", tags=["songs"])
     def get_song_audio(song_id: str) -> FileResponse:
         try:
             audio_path = song_store.get_audio_path(song_id)
@@ -198,31 +266,29 @@ def create_app(
             raise HTTPException(status_code=404, detail="Archivo de audio no encontrado.")
         return FileResponse(str(audio_path))
 
-    @app.patch("/api/songs/{song_id}/bars/{bar_number}")
+    @api.patch("/songs/{song_id}/bars/{bar_number}", response_model=SongAnalysis, tags=["analysis"])
     def patch_bar_chord(
         song_id: str,
         bar_number: int,
         payload: UpdateBarChordRequest,
-    ) -> dict[str, Any]:
+    ) -> SongAnalysis:
         try:
-            updated = song_store.update_bar_chord(song_id, bar_number, payload.user_chord)
+            return song_store.update_bar_chord(song_id, bar_number, payload.user_chord)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return updated.model_dump(mode="json")
 
-    @app.patch("/api/songs/{song_id}/key")
-    def patch_song_key(song_id: str, payload: UpdateKeyRequest) -> dict[str, Any]:
+    @api.patch("/songs/{song_id}/key", response_model=SongAnalysis, tags=["analysis"])
+    def patch_song_key(song_id: str, payload: UpdateKeyRequest) -> SongAnalysis:
         try:
-            updated = song_store.update_song_key(song_id, payload.key)
+            return song_store.update_song_key(song_id, payload.key)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return updated.model_dump(mode="json")
 
-    @app.post("/api/songs/{song_id}/chat", response_model=TutorResponse)
+    @api.post("/songs/{song_id}/chat", response_model=TutorResponse, tags=["tutor"])
     def chat_with_tutor(song_id: str, payload: ChatRequest) -> TutorResponse:
         try:
             analysis = song_store.get_analysis(song_id)
@@ -247,6 +313,7 @@ def create_app(
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    app.include_router(api)
     return app
 
 

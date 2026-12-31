@@ -124,7 +124,7 @@ def _fake_analyze_song(
 def _wait_ready(client: TestClient, song_id: str, timeout: float = 3.0) -> dict[str, Any]:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        resp = client.get(f"/api/songs/{song_id}/status")
+        resp = client.get(f"/api/v1/songs/{song_id}/status")
         assert resp.status_code == 200
         data = resp.json()
         if data["status"] in ("ready", "error"):
@@ -145,18 +145,21 @@ def test_full_web_api_flow(tmp_path: Path) -> None:
     app = create_app(store=store, tutor=tutor, analyzer=_fake_analyze_song, cache_root=tmp_path)
     client = TestClient(app)
 
-    # 1. Health & frontend HTML
-    health = client.get("/api/health")
+    # 1. Root discovery JSON (no HTML) & health & CORS
+    root = client.get("/", headers={"Origin": "http://localhost:5173"})
+    assert root.status_code == 200
+    assert root.headers["content-type"].startswith("application/json")
+    assert root.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert root.json()["api_prefix"] == "/api/v1"
+
+    health = client.get("/api/v1/health")
     assert health.status_code == 200
     assert health.json()["gemini_configured"] is True
-
-    home = client.get("/")
-    assert home.status_code == 200
-    assert "Music AI Tutor" in home.text
+    assert health.json()["status"] == "ok"
 
     # 2. Upload audio
     with wav_path.open("rb") as fh:
-        up = client.post("/api/songs", files={"file": ("demo.wav", fh, "audio/wav")})
+        up = client.post("/api/v1/songs", files={"file": ("demo.wav", fh, "audio/wav")})
     assert up.status_code == 202
     song_id = up.json()["song_id"]
 
@@ -164,28 +167,28 @@ def test_full_web_api_flow(tmp_path: Path) -> None:
     assert status["status"] == "ready"
 
     # 3. List songs & fetch analysis
-    listed = client.get("/api/songs")
+    listed = client.get("/api/v1/songs")
     assert listed.status_code == 200
     assert any(s["song_id"] == song_id for s in listed.json())
 
-    analysis_resp = client.get(f"/api/songs/{song_id}")
+    analysis_resp = client.get(f"/api/v1/songs/{song_id}")
     assert analysis_resp.status_code == 200
     data = analysis_resp.json()
     assert data["key"]["key"] == "E minor"
     assert len(data["bars"]) == 2
 
     # 4. Audio streaming supports HTTP Range for loop seeking
-    audio_resp = client.get(f"/api/songs/{song_id}/audio", headers={"Range": "bytes=0-1023"})
+    audio_resp = client.get(f"/api/v1/songs/{song_id}/audio", headers={"Range": "bytes=0-1023"})
     assert audio_resp.status_code in (200, 206)
     assert len(audio_resp.content) > 0
 
     # 5. Manual chord correction on bar 1
-    patch_bar = client.patch(f"/api/songs/{song_id}/bars/1", json={"user_chord": "Em9"})
+    patch_bar = client.patch(f"/api/v1/songs/{song_id}/bars/1", json={"user_chord": "Em9"})
     assert patch_bar.status_code == 200
     assert patch_bar.json()["bars"][0]["user_chord"] == "Em9"
 
     # 6. Manual key override to flat key (F minor) respells D# -> Eb
-    patch_key = client.patch(f"/api/songs/{song_id}/key", json={"key": "F minor"})
+    patch_key = client.patch(f"/api/v1/songs/{song_id}/key", json={"key": "F minor"})
     assert patch_key.status_code == 200
     patched = patch_key.json()
     assert patched["key"]["key"] == "F minor"
@@ -195,7 +198,7 @@ def test_full_web_api_flow(tmp_path: Path) -> None:
 
     # 7. Chat with tutor passes corrected chord and bar range
     chat = client.post(
-        f"/api/songs/{song_id}/chat",
+        f"/api/v1/songs/{song_id}/chat",
         json={"question": "Explícame estos 2 compases", "start_bar": 1, "end_bar": 2, "history": []},
     )
     assert chat.status_code == 200
@@ -205,13 +208,18 @@ def test_full_web_api_flow(tmp_path: Path) -> None:
     assert "Em9" in sent_text
     assert "F minor" in sent_text
 
+    # 8. Delete song
+    deleted = client.delete(f"/api/v1/songs/{song_id}")
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/songs/{song_id}").status_code == 404
+
 
 def test_upload_rejects_unsupported_extension(tmp_path: Path) -> None:
     store = SongStore(root_dir=tmp_path / "web_songs")
     app = create_app(store=store, tutor=GeminiMusicTutor(api_key="x", client=_MockClient()))
     client = TestClient(app)
 
-    resp = client.post("/api/songs", files={"file": ("notes.txt", b"hello", "text/plain")})
+    resp = client.post("/api/v1/songs", files={"file": ("notes.txt", b"hello", "text/plain")})
     assert resp.status_code == 400
 
 
@@ -235,12 +243,12 @@ def test_chat_returns_friendly_503_when_gemini_is_overloaded(tmp_path: Path) -> 
     client = TestClient(app)
 
     with wav_path.open("rb") as fh:
-        up = client.post("/api/songs", files={"file": ("demo.wav", fh, "audio/wav")})
+        up = client.post("/api/v1/songs", files={"file": ("demo.wav", fh, "audio/wav")})
     song_id = up.json()["song_id"]
     _wait_ready(client, song_id)
 
     resp = client.post(
-        f"/api/songs/{song_id}/chat",
+        f"/api/v1/songs/{song_id}/chat",
         json={"question": "¿Qué pasa en el compás 1?", "start_bar": 1, "end_bar": 1, "history": []},
     )
     assert resp.status_code == 503

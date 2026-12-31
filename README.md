@@ -56,21 +56,51 @@ export GEMINI_API_KEY="tu_clave_de_google_ai_studio"
 
 ## Uso
 
-### 1. Interfaz web local (FastAPI)
+### 1. Backend API REST desacoplado (FastAPI)
+
+El backend **no sirve HTML ni archivos estáticos**: expone únicamente una API REST versionada bajo `/api/v1` con esquema OpenAPI 3 (`/docs` y `/openapi.json`), CORS configurable y streaming de audio con soporte HTTP `Range`, lista para alimentar tanto al frontend web en React como a una futura app nativa Android.
 
 ```bash
 export GEMINI_API_KEY="tu_clave_aqui"
 .venv/bin/music-tutor serve
+
+# Para exponer en la red local (p. ej. emulador o dispositivo Android):
+# .venv/bin/music-tutor serve --host 0.0.0.0 --port 8000 --cors-origins "*"
 ```
 
-Abre **http://127.0.0.1:8000** en tu navegador:
+Endpoints principales (`/api/v1`):
+- `GET /` — Metadatos de descubrimiento de la API
+- `GET /api/v1/health` — Estado del backend y configuración de Gemini
+- `GET /api/v1/songs` — Listado de canciones guardadas (`SongSummary[]`)
+- `POST /api/v1/songs` — Subida de audio y encolado de análisis (`202 Accepted`, `JobStatus`)
+- `GET /api/v1/songs/{song_id}/status` — Estado del análisis en segundo plano (`JobStatus`)
+- `GET /api/v1/songs/{song_id}` — Análisis armónico completo por compás (`SongAnalysis`)
+- `DELETE /api/v1/songs/{song_id}` — Eliminar canción y su análisis (`204 No Content`)
+- `GET /api/v1/songs/{song_id}/audio` — Streaming de audio con soporte HTTP `Range`
+- `PATCH /api/v1/songs/{song_id}/bars/{bar_number}` — Corregir acorde manual de un compás
+- `PATCH /api/v1/songs/{song_id}/key` — Sobrescribir tonalidad (re-escribe ortografía enarmónica)
+- `POST /api/v1/songs/{song_id}/chat` — Chat con el tutor armónico Gemini (`TutorResponse`)
+
+Documentación interactiva (Swagger UI): **http://127.0.0.1:8000/docs**
+
+### 2. Frontend web desacoplado (React + TypeScript + Vite)
+
+```bash
+cd frontend
+cp .env.example .env   # opcional: ajusta VITE_API_BASE_URL si el backend corre en otro host/puerto
+npm install
+npm run dev
+```
+
+Abre **http://localhost:5173** en tu navegador:
+- Se comunica exclusivamente con la API REST del backend (`VITE_API_BASE_URL`, por defecto `http://127.0.0.1:8000`).
 - Sube un archivo de audio (`.mp3`, `.wav`, `.flac`, `.ogg`, `.m4a`).
-- Explora los acordes por compás agrupados por sección (los compases dudosos se marcan con `?`).
+- Explora los acordes por compás agrupados por sección (los compases dudosos se marcan con `[?]`).
 - Haz clic en un compás (y `Shift+clic` en otro) o elige una sección para seleccionar un fragmento y reproducirlo en **bucle**.
-- Edita cualquier acorde con el botón `✎` o cambia la tonalidad en 1 clic (las notas se re-escriben automáticamente).
+- Edita cualquier acorde con `✎`, cambia la tonalidad en 1 clic o elimina canciones guardadas.
 - Pregunta al tutor en el panel lateral sobre el fragmento seleccionado.
 
-### 2. Línea de comandos (CLI)
+### 3. Línea de comandos (CLI)
 
 ```bash
 # Analizar una canción (pasos 1 a 4) y guardar JSON por compás
@@ -94,13 +124,13 @@ Abre **http://127.0.0.1:8000** en tu navegador:
 
 > **Modo offline para el análisis:** tras la primera ejecución (que descarga los pesos de Demucs y `all-in-one-infer`), puedes ejecutar el análisis sin contactar a Hugging Face usando `HF_HUB_OFFLINE=1 .venv/bin/music-tutor analyze ...`.
 
-### 3. Tests
+### 4. Tests
 
 ```bash
 .venv/bin/pytest -v
 ```
 
-Incluye tests con audios WAV sintéticos de progresiones conocidas (`C - G - Am - F`, `Dm7 - G7 - Cmaj7`, inversiones `C/E`, separación por medio compás `Gmaj7 | B`, filtro de extensiones, `sus2`/`sus4` por bajo, ortografía según tonalidad, desempate de relativas, tutor Gemini mockeado y endpoints FastAPI).
+Incluye tests con audios WAV sintéticos de progresiones conocidas (`C - G - Am - F`, `Dm7 - G7 - Cmaj7`, inversiones `C/E`, separación por medio compás `Gmaj7 | B`, filtro de extensiones, `sus2`/`sus4` por bajo, ortografía según tonalidad, desempate de relativas, tutor Gemini mockeado y endpoints FastAPI `/api/v1`).
 
 ---
 
@@ -114,23 +144,43 @@ src/music_tutor/
 ├── cache.py               # Caché local por hash SHA-256
 ├── storage.py             # Persistencia local de canciones, correcciones y tonalidad manual
 ├── tutor.py               # Servicio del tutor con google-genai (gemini-3.8-flash)
-├── server.py              # Backend FastAPI (subida, streaming Range, ediciones y chat)
+├── server.py              # Backend API REST puro en FastAPI (/api/v1 + CORS + OpenAPI)
 ├── cli.py                 # CLI: analyze, ask, chat, serve
-├── pipeline/
-│   ├── separation.py      # Paso 1: Demucs (htdemucs)
-│   ├── structure.py       # Paso 2: all-in-one-infer (tempo, compases, secciones)
-│   ├── chords.py          # Paso 3a: CQT + Viterbi HMM / Chordino (sonic-annotator)
-│   ├── notes.py           # Paso 3b: Basic Pitch (ONNX) sobre bass y other
-│   ├── key.py             # Paso 3c: librosa + desempate de relativas
-│   ├── fusion.py          # Paso 4: fusión por compás y medio compás
-│   └── runner.py          # Orquestador con caché
-└── static/
-    ├── index.html         # Interfaz web local
-    ├── styles.css
-    └── app.js
+└── pipeline/
+    ├── separation.py      # Paso 1: Demucs (htdemucs)
+    ├── structure.py       # Paso 2: all-in-one-infer (tempo, compases, secciones)
+    ├── chords.py          # Paso 3a: CQT + Viterbi HMM / Chordino (sonic-annotator)
+    ├── notes.py           # Paso 3b: Basic Pitch (ONNX) sobre bass y other
+    ├── key.py             # Paso 3c: librosa + desempate de relativas
+    ├── fusion.py          # Paso 4: fusión por compás y medio compás
+    └── runner.py          # Orquestador con caché
+
+frontend/                  # Cliente web React + TypeScript + Vite (100% desacoplado vía API)
+├── .env.example           # Configuración de VITE_API_BASE_URL
+├── package.json
+├── vite.config.ts
+└── src/
+    ├── api/
+    │   ├── types.ts       # Contratos TypeScript espejados del OpenAPI del backend
+    │   └── client.ts      # Cliente HTTP para /api/v1
+    ├── constants/
+    │   └── music.ts       # Lista de tonalidades y prompts rápidos
+    ├── components/
+    │   ├── TopBar.tsx
+    │   ├── StatusBanner.tsx
+    │   ├── SongMetaBar.tsx
+    │   ├── AudioPlayerBar.tsx
+    │   ├── SectionPills.tsx
+    │   ├── BarCard.tsx
+    │   ├── BarGrid.tsx
+    │   └── TutorChat.tsx
+    ├── App.tsx
+    ├── main.tsx
+    └── index.css
+
 tests/
 ├── synth.py               # Generador de audios WAV sintéticos
 ├── test_fusion.py         # Tests de fusión, acordes, tonalidad y Basic Pitch ONNX
 ├── test_tutor.py          # Tests unitarios del tutor Gemini
-└── test_api.py            # Tests de integración FastAPI
+└── test_api.py            # Tests de integración FastAPI (/api/v1 + CORS)
 ```
