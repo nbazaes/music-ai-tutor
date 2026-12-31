@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from music_tutor.cache import DEFAULT_CACHE_DIR
 from music_tutor.models import SongAnalysis
+from music_tutor.mongo_store import MongoSongStore
 from music_tutor.pipeline.chords import ChordBackend
 from music_tutor.pipeline.runner import analyze_song
 from music_tutor.settings import (
@@ -24,7 +27,13 @@ from music_tutor.settings import (
     SettingsUpdate,
     detect_hardware,
 )
-from music_tutor.storage import JobStatus, SongStore, SongSummary
+from music_tutor.storage import (
+    CompositionProject,
+    JobStatus,
+    SongCategory,
+    SongStore,
+    SongSummary,
+)
 from music_tutor.tutor import (
     ChatMessage,
     GeminiMusicTutor,
@@ -67,6 +76,7 @@ class HealthResponse(BaseModel):
     device: str = "auto"
     detected_device: str = "cpu"
     gpu_name: str | None = None
+    storage_backend: Literal["local", "mongodb"] = "local"
 
 
 class UpdateBarChordRequest(BaseModel):
@@ -77,12 +87,39 @@ class UpdateKeyRequest(BaseModel):
     key: str = Field(..., min_length=1, max_length=32)
 
 
+class UpdateSongMetaRequest(BaseModel):
+    category: SongCategory | None = None
+    project_id: str | None = None
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
+    goal: str = Field(default="", max_length=500)
+    target_key: str | None = Field(default=None, max_length=32)
+
+
+class UpdateProjectRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    goal: str | None = Field(default=None, max_length=500)
+    target_key: str | None = Field(default=None, max_length=32)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=4000)
     start_bar: int | None = Field(default=None, ge=1)
     end_bar: int | None = Field(default=None, ge=1)
     history: list[ChatMessage] = Field(default_factory=list)
     override_key: str | None = None
+
+
+class GeneralChatRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=4000)
+    history: list[ChatMessage] = Field(default_factory=list)
+    project_id: str | None = None
+    include_own_songs: bool = True
+    reference_song_ids: list[str] = Field(default_factory=list)
 
 
 def _resolve_cors_origins(explicit_origins: list[str] | None) -> list[str]:
@@ -98,7 +135,7 @@ def _resolve_cors_origins(explicit_origins: list[str] | None) -> list[str]:
 
 def create_app(
     *,
-    store: SongStore | None = None,
+    store: SongStore | MongoSongStore | None = None,
     settings_store: SettingsStore | None = None,
     tutor: GeminiMusicTutor | MultiProviderMusicTutor | None = None,
     analyzer: Callable[..., SongAnalysis] | None = None,
@@ -125,7 +162,19 @@ def create_app(
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
     )
 
-    song_store = store or SongStore(root_dir=cache_root / "web_songs")
+    if store is not None:
+        song_store: SongStore | MongoSongStore = store
+    else:
+        mongo_uri = os.environ.get("MONGODB_URI", "").strip()
+        if mongo_uri:
+            mongo_db = os.environ.get("MONGODB_DB", "music_ai_tutor").strip() or "music_ai_tutor"
+            song_store = MongoSongStore(
+                mongo_uri,
+                db_name=mongo_db,
+                audio_root=cache_root / "web_songs",
+            )
+        else:
+            song_store = SongStore(root_dir=cache_root / "web_songs")
     cfg_store = settings_store or SettingsStore(root_dir=cache_root)
     injected_tutor = tutor
     run_analyzer = analyzer or analyze_song
@@ -167,6 +216,7 @@ def create_app(
             device=pub.device,
             detected_device=detected_device,
             gpu_name=gpu_name,
+            storage_backend=song_store.backend_name,
         )
 
     @api.get("/settings", response_model=PublicSettings, tags=["settings"])
@@ -178,8 +228,11 @@ def create_app(
         return cfg_store.update_settings(payload)
 
     @api.get("/songs", response_model=list[SongSummary], tags=["songs"])
-    def list_songs() -> list[SongSummary]:
-        return song_store.list_songs()
+    def list_songs(
+        category: SongCategory | None = None,
+        project_id: str | None = None,
+    ) -> list[SongSummary]:
+        return song_store.list_songs(category=category, project_id=project_id)
 
     def _run_analysis_worker(
         song_id: str,
@@ -188,6 +241,8 @@ def create_app(
         chord_backend: ChordBackend,
         override_key: str | None,
         profile: AnalysisProfile,
+        category: SongCategory,
+        project_id: str | None,
     ) -> None:
         try:
             def _on_progress(msg: str) -> None:
@@ -197,6 +252,8 @@ def create_app(
                         filename=filename,
                         status="running",
                         progress=msg,
+                        category=category,
+                        project_id=project_id,
                     )
                 )
 
@@ -229,6 +286,8 @@ def create_app(
                         filename=filename,
                         status="ready",
                         progress="Análisis completado.",
+                        category=category,
+                        project_id=project_id,
                     )
                 )
         except Exception as exc:
@@ -239,6 +298,8 @@ def create_app(
                     status="error",
                     progress="Error durante el análisis.",
                     error=str(exc),
+                    category=category,
+                    project_id=project_id,
                 )
             )
 
@@ -248,6 +309,8 @@ def create_app(
         chord_backend: ChordBackend = Form("cqt"),
         override_key: str | None = Form(None),
         profile: AnalysisProfile | None = Form(None),
+        category: SongCategory = Form("reference"),
+        project_id: str | None = Form(None),
     ) -> JobStatus:
         filename = file.filename or "audio.wav"
         content = await file.read()
@@ -259,6 +322,8 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        clean_project_id = project_id.strip() if project_id and project_id.strip() else None
+
         existing = song_store.get_analysis(song_id)
         if existing is not None and not override_key:
             ready = JobStatus(
@@ -266,6 +331,8 @@ def create_app(
                 filename=existing.filename,
                 status="ready",
                 progress="Cargado desde caché local.",
+                category=category,
+                project_id=clean_project_id,
             )
             song_store.set_status(ready)
             return ready
@@ -275,6 +342,8 @@ def create_app(
             filename=filename,
             status="queued",
             progress="En cola para análisis...",
+            category=category,
+            project_id=clean_project_id,
         )
         song_store.set_status(queued)
 
@@ -282,11 +351,77 @@ def create_app(
         effective_profile = profile or cfg_store.get_analysis_profile()
         worker = threading.Thread(
             target=_run_analysis_worker,
-            args=(song_id, filename, audio_path, chord_backend, clean_key, effective_profile),
+            args=(
+                song_id,
+                filename,
+                audio_path,
+                chord_backend,
+                clean_key,
+                effective_profile,
+                category,
+                clean_project_id,
+            ),
             daemon=True,
         )
         worker.start()
         return queued
+
+    @api.patch("/songs/{song_id}/meta", response_model=SongSummary, tags=["songs"])
+    def patch_song_meta(song_id: str, payload: UpdateSongMetaRequest) -> SongSummary:
+        update_project = "project_id" in payload.model_fields_set
+        clean_proj = (
+            payload.project_id.strip()
+            if isinstance(payload.project_id, str) and payload.project_id.strip()
+            else None
+        )
+        try:
+            return song_store.update_song_meta(
+                song_id,
+                category=payload.category,
+                project_id=clean_proj,
+                update_project=update_project,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.get("/projects", response_model=list[CompositionProject], tags=["projects"])
+    def list_projects() -> list[CompositionProject]:
+        return song_store.list_projects()
+
+    @api.post("/projects", status_code=201, response_model=CompositionProject, tags=["projects"])
+    def create_project(payload: CreateProjectRequest) -> CompositionProject:
+        try:
+            return song_store.create_project(
+                name=payload.name,
+                description=payload.description,
+                goal=payload.goal,
+                target_key=payload.target_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.patch("/projects/{project_id}", response_model=CompositionProject, tags=["projects"])
+    def update_project(project_id: str, payload: UpdateProjectRequest) -> CompositionProject:
+        try:
+            return song_store.update_project(
+                project_id,
+                name=payload.name,
+                description=payload.description,
+                goal=payload.goal,
+                target_key=payload.target_key,
+                update_target_key="target_key" in payload.model_fields_set,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.delete("/projects/{project_id}", status_code=204, tags=["projects"])
+    def delete_project(project_id: str) -> Response:
+        deleted = song_store.delete_project(project_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+        return Response(status_code=204)
 
     @api.get("/songs/{song_id}/status", response_model=JobStatus, tags=["songs"])
     def get_song_status(song_id: str) -> JobStatus:
@@ -350,6 +485,74 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _resolve_active_tutor() -> GeminiMusicTutor | MultiProviderMusicTutor:
+        if injected_tutor is not None:
+            return injected_tutor
+        provider, model, base_url, api_key = cfg_store.get_active_llm()
+        return MultiProviderMusicTutor(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+
+    def _sse_stream(
+        chunks: Iterator[str],
+        *,
+        model: str,
+        provider: str,
+    ) -> Iterator[str]:
+        try:
+            for text in chunks:
+                if text:
+                    yield f"data: {json.dumps({'type': 'delta', 'text': text}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'model': model, 'provider': provider}, ensure_ascii=False)}\n\n"
+        except (ValueError, TutorAPIError, RuntimeError) as exc:
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+
+    @api.post("/chat", response_model=TutorResponse, tags=["tutor"])
+    def chat_general(payload: GeneralChatRequest) -> TutorResponse:
+        active_tutor = _resolve_active_tutor()
+        composition_context = song_store.build_composition_context(
+            project_id=payload.project_id,
+            include_own_songs=payload.include_own_songs,
+            reference_song_ids=payload.reference_song_ids,
+        )
+        try:
+            return active_tutor.ask_general(
+                payload.question,
+                history=payload.history,
+                composition_context=composition_context,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except TutorAPIError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @api.post("/chat/stream", tags=["tutor"])
+    def chat_general_stream(payload: GeneralChatRequest) -> StreamingResponse:
+        active_tutor = _resolve_active_tutor()
+        provider = getattr(active_tutor, "provider", "gemini")
+        composition_context = song_store.build_composition_context(
+            project_id=payload.project_id,
+            include_own_songs=payload.include_own_songs,
+            reference_song_ids=payload.reference_song_ids,
+        )
+        chunks = active_tutor.stream_ask_general(
+            payload.question,
+            history=payload.history,
+            composition_context=composition_context,
+        )
+        return StreamingResponse(
+            _sse_stream(chunks, model=active_tutor.model, provider=provider),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @api.post("/songs/{song_id}/chat", response_model=TutorResponse, tags=["tutor"])
     def chat_with_tutor(song_id: str, payload: ChatRequest) -> TutorResponse:
         try:
@@ -359,17 +562,7 @@ def create_app(
         if analysis is None:
             raise HTTPException(status_code=404, detail="Análisis no encontrado.")
 
-        if injected_tutor is not None:
-            active_tutor = injected_tutor
-        else:
-            provider, model, base_url, api_key = cfg_store.get_active_llm()
-            active_tutor = MultiProviderMusicTutor(
-                provider=provider,
-                model=model,
-                api_key=api_key,
-                base_url=base_url,
-            )
-
+        active_tutor = _resolve_active_tutor()
         try:
             return active_tutor.ask(
                 analysis,
@@ -385,6 +578,31 @@ def create_app(
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @api.post("/songs/{song_id}/chat/stream", tags=["tutor"])
+    def chat_with_tutor_stream(song_id: str, payload: ChatRequest) -> StreamingResponse:
+        try:
+            analysis = song_store.get_analysis(song_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if analysis is None:
+            raise HTTPException(status_code=404, detail="Análisis no encontrado.")
+
+        active_tutor = _resolve_active_tutor()
+        provider = getattr(active_tutor, "provider", "gemini")
+        chunks = active_tutor.stream_ask(
+            analysis,
+            payload.question,
+            start_bar=payload.start_bar,
+            end_bar=payload.end_bar,
+            history=payload.history,
+            override_key=payload.override_key,
+        )
+        return StreamingResponse(
+            _sse_stream(chunks, model=active_tutor.model, provider=provider),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     app.include_router(api)
     return app

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -44,6 +45,28 @@ Distingue siempre entre lo que el análisis detectó en el audio y la teoría ge
 Si la tonalidad tiene `user_override: true`, analiza siempre respecto a esa tonalidad fijada.
 
 Responde en español, con estructura clara (puedes usar listas cortas y negritas para los acordes).
+"""
+
+GENERAL_TUTOR_SYSTEM_PROMPT = """\
+Eres un tutor de armonía y composición musical cercano, claro y riguroso. El usuario está \
+conversando contigo para aprender armonía, progresiones, escalas, inversiones, voicings, \
+entrenamiento auditivo o para avanzar en la composición de sus propias canciones.
+
+REGLAS OBLIGATORIAS:
+1. **Explicación clara y práctica:** Explica los conceptos musicales en lenguaje sencillo \
+y directo, mostrando grados romanos y ejemplos concretos de acordes.
+2. **Ejemplos aplicables:** Siempre que expliques un recurso armónico, propón una \
+progresión corta y concreta (indicando tonalidad y acordes) para que el estudiante \
+pueda tocarla de inmediato en su instrumento.
+3. **Usa el contexto de composición del usuario cuando exista:** Si el mensaje incluye un \
+bloque JSON con `project`, `own_songs` (canciones propias analizadas) o `reference_songs` \
+(referencias), apóyate en sus tonalidades, BPM y progresiones reales para dar consejos \
+concretos de composición (cómo conectar secciones, evitar repeticiones, introducir contraste \
+o adaptar recursos de sus referencias a sus temas propios). No inventes acordes que no estén \
+en esos análisis al citar sus canciones.
+4. **Idioma del estudiante:** Responde en el mismo idioma en que te escriba el usuario \
+(español o inglés), con formato Markdown limpio (listas cortas, encabezados breves y \
+acordes resaltados con `código` o **negritas**).
 """
 
 
@@ -332,6 +355,197 @@ class GeminiMusicTutor:
             uncertain_bars=uncertain_bars,
         )
 
+    def _build_general_contents(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        context_block = ""
+        if composition_context:
+            ctx_json = json.dumps(composition_context, ensure_ascii=False, indent=2)
+            context_block = (
+                "Contexto de composición almacenado del usuario (proyecto, canciones propias y referencias):\n"
+                f"```json\n{ctx_json}\n```\n\n"
+            )
+
+        contents: list[dict[str, Any]] = []
+        prior = list(history or [])
+        if not prior:
+            contents.append(
+                {"role": "user", "parts": [{"text": f"{context_block}{question}"}]}
+            )
+            return contents
+
+        first_attached = False
+        for msg in prior:
+            text = msg.content
+            if msg.role == "user" and context_block and not first_attached:
+                text = f"{context_block}{text}"
+                first_attached = True
+            contents.append({"role": msg.role, "parts": [{"text": text}]})
+
+        follow_up = f"{context_block}{question}" if (context_block and not first_attached) else question
+        contents.append({"role": "user", "parts": [{"text": follow_up}]})
+        return contents
+
+    def ask_general(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> TutorResponse:
+        """Ask the Gemini tutor a general harmony/composition question."""
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        contents = self._build_general_contents(
+            clean_question,
+            history=history,
+            composition_context=composition_context,
+        )
+
+        from google.genai import types
+
+        client = self._get_client()
+        config = types.GenerateContentConfig(
+            system_instruction=GENERAL_TUTOR_SYSTEM_PROMPT,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=getattr(types.ThinkingLevel, self.thinking_level)
+            ),
+        )
+
+        try:
+            response = client.models.generate_content(
+                model=self.model,
+                contents=contents,
+                config=config,
+            )
+        except TutorAPIError:
+            raise
+        except Exception as exc:
+            raise _friendly_gemini_error(exc, self.model) from exc
+
+        answer_text = (getattr(response, "text", None) or "").strip()
+        if not answer_text:
+            raise TutorAPIError(
+                "Gemini devolvió una respuesta vacía. Intenta reformular la pregunta o probar de nuevo.",
+                status_code=502,
+            )
+
+        return TutorResponse(
+            answer=answer_text,
+            model=self.model,
+            provider="gemini",
+            bar_range=None,
+            uncertain_bars=[],
+        )
+
+    def _stream_gemini_contents(
+        self,
+        contents: list[dict[str, Any]],
+        *,
+        system_prompt: str,
+    ) -> Iterator[str]:
+        from google.genai import types
+
+        client = self._get_client()
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=getattr(types.ThinkingLevel, self.thinking_level)
+            ),
+        )
+
+        stream_fn = getattr(client.models, "generate_content_stream", None)
+        if not callable(stream_fn):
+            try:
+                response = client.models.generate_content(
+                    model=self.model,
+                    contents=contents,
+                    config=config,
+                )
+            except TutorAPIError:
+                raise
+            except Exception as exc:
+                raise _friendly_gemini_error(exc, self.model) from exc
+            text = (getattr(response, "text", None) or "").strip()
+            if not text:
+                raise TutorAPIError(
+                    "Gemini devolvió una respuesta vacía. Intenta reformular la pregunta o probar de nuevo.",
+                    status_code=502,
+                )
+            yield text
+            return
+
+        yielded = False
+        try:
+            for chunk in stream_fn(
+                model=self.model,
+                contents=contents,
+                config=config,
+            ):
+                piece = getattr(chunk, "text", None) or ""
+                if piece:
+                    yielded = True
+                    yield piece
+        except TutorAPIError:
+            raise
+        except Exception as exc:
+            raise _friendly_gemini_error(exc, self.model) from exc
+
+        if not yielded:
+            raise TutorAPIError(
+                "Gemini devolvió una respuesta vacía. Intenta reformular la pregunta o probar de nuevo.",
+                status_code=502,
+            )
+
+    def stream_ask(
+        self,
+        analysis: SongAnalysis,
+        question: str,
+        *,
+        start_bar: int | None = None,
+        end_bar: int | None = None,
+        history: list[ChatMessage] | None = None,
+        override_key: str | None = None,
+    ) -> Iterator[str]:
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        context, _, _ = build_analysis_context(
+            analysis,
+            start_bar=start_bar,
+            end_bar=end_bar,
+            override_key=override_key,
+        )
+        contents = self.build_contents(context, clean_question, history=history)
+        yield from self._stream_gemini_contents(contents, system_prompt=TUTOR_SYSTEM_PROMPT)
+
+    def stream_ask_general(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> Iterator[str]:
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        contents = self._build_general_contents(
+            clean_question,
+            history=history,
+            composition_context=composition_context,
+        )
+        yield from self._stream_gemini_contents(
+            contents, system_prompt=GENERAL_TUTOR_SYSTEM_PROMPT
+        )
+
 
 def _friendly_http_provider_error(
     provider_label: str,
@@ -492,6 +706,93 @@ class MultiProviderMusicTutor:
             uncertain_bars=uncertain_bars,
         )
 
+    def _build_general_http_messages(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> list[dict[str, str]]:
+        context_block = ""
+        if composition_context:
+            ctx_json = json.dumps(composition_context, ensure_ascii=False, indent=2)
+            context_block = (
+                "Contexto de composición almacenado del usuario (proyecto, canciones propias y referencias):\n"
+                f"```json\n{ctx_json}\n```\n\n"
+            )
+
+        messages: list[dict[str, str]] = []
+        prior = list(history or [])
+        if not prior:
+            messages.append({"role": "user", "content": f"{context_block}{question}"})
+            return messages
+
+        first_attached = False
+        for msg in prior:
+            role = "assistant" if msg.role == "model" else "user"
+            text = msg.content
+            if role == "user" and context_block and not first_attached:
+                text = f"{context_block}{text}"
+                first_attached = True
+            messages.append({"role": role, "content": text})
+
+        follow_up = f"{context_block}{question}" if (context_block and not first_attached) else question
+        messages.append({"role": "user", "content": follow_up})
+        return messages
+
+    def ask_general(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> TutorResponse:
+        """Ask the active LLM provider a general music theory/composition question."""
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        if self.provider == "gemini":
+            gemini = GeminiMusicTutor(api_key=self.api_key, model=self.model)
+            return gemini.ask_general(
+                clean_question,
+                history=history,
+                composition_context=composition_context,
+            )
+
+        if not self.api_key and self.provider != "openai_compatible":
+            raise RuntimeError(
+                f"Falta la API key para {self.provider_label}. "
+                "Configúrala en Ajustes o define la variable de entorno correspondiente."
+            )
+
+        messages = self._build_general_http_messages(
+            clean_question,
+            history=history,
+            composition_context=composition_context,
+        )
+
+        if self.provider == "anthropic":
+            answer_text = self._call_anthropic(messages, system_prompt=GENERAL_TUTOR_SYSTEM_PROMPT)
+        else:
+            answer_text = self._call_openai_compatible(
+                messages, system_prompt=GENERAL_TUTOR_SYSTEM_PROMPT
+            )
+
+        if not answer_text:
+            raise TutorAPIError(
+                f"{self.provider_label} devolvió una respuesta vacía. Intenta de nuevo.",
+                status_code=502,
+            )
+
+        return TutorResponse(
+            answer=answer_text,
+            model=self.model,
+            provider=self.provider,
+            bar_range=None,
+            uncertain_bars=[],
+        )
+
     def _post_json(self, url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
         import httpx
 
@@ -533,7 +834,12 @@ class MultiProviderMusicTutor:
             ) from exc
         return data if isinstance(data, dict) else {}
 
-    def _call_anthropic(self, messages: list[dict[str, str]]) -> str:
+    def _call_anthropic(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        system_prompt: str = TUTOR_SYSTEM_PROMPT,
+    ) -> str:
         base = self.base_url or "https://api.anthropic.com"
         url = f"{base}/v1/messages" if not base.endswith("/v1/messages") else base
         headers = {
@@ -544,7 +850,7 @@ class MultiProviderMusicTutor:
         payload = {
             "model": self.model,
             "max_tokens": 2048,
-            "system": TUTOR_SYSTEM_PROMPT,
+            "system": system_prompt,
             "messages": messages,
         }
         data = self._post_json(url, headers, payload)
@@ -556,7 +862,12 @@ class MultiProviderMusicTutor:
         ]
         return "\n".join(p for p in parts if p).strip()
 
-    def _call_openai_compatible(self, messages: list[dict[str, str]]) -> str:
+    def _call_openai_compatible(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        system_prompt: str = TUTOR_SYSTEM_PROMPT,
+    ) -> str:
         if not self.base_url:
             raise TutorAPIError(
                 f"Falta configurar la URL base (Base URL) para {self.provider_label}.",
@@ -576,7 +887,7 @@ class MultiProviderMusicTutor:
 
         payload = {
             "model": self.model,
-            "messages": [{"role": "system", "content": TUTOR_SYSTEM_PROMPT}, *messages],
+            "messages": [{"role": "system", "content": system_prompt}, *messages],
         }
         data = self._post_json(url, headers, payload)
         choices = data.get("choices") or []
@@ -592,4 +903,233 @@ class MultiProviderMusicTutor:
             ]
             return "\n".join(p for p in parts if p).strip()
         return str(content or "").strip()
+
+    def stream_ask(
+        self,
+        analysis: SongAnalysis,
+        question: str,
+        *,
+        start_bar: int | None = None,
+        end_bar: int | None = None,
+        history: list[ChatMessage] | None = None,
+        override_key: str | None = None,
+    ) -> Iterator[str]:
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        if self.provider == "gemini":
+            gemini = GeminiMusicTutor(api_key=self.api_key, model=self.model)
+            yield from gemini.stream_ask(
+                analysis,
+                clean_question,
+                start_bar=start_bar,
+                end_bar=end_bar,
+                history=history,
+                override_key=override_key,
+            )
+            return
+
+        if not self.api_key and self.provider != "openai_compatible":
+            raise RuntimeError(
+                f"Falta la API key para {self.provider_label}. "
+                "Configúrala en Ajustes o define la variable de entorno correspondiente."
+            )
+
+        context, _, _ = build_analysis_context(
+            analysis,
+            start_bar=start_bar,
+            end_bar=end_bar,
+            override_key=override_key,
+        )
+        messages = _build_chat_messages(context, clean_question, history=history)
+        yield from self._stream_http_provider(messages, system_prompt=TUTOR_SYSTEM_PROMPT)
+
+    def stream_ask_general(
+        self,
+        question: str,
+        *,
+        history: list[ChatMessage] | None = None,
+        composition_context: dict[str, Any] | None = None,
+    ) -> Iterator[str]:
+        clean_question = question.strip()
+        if not clean_question:
+            raise ValueError("La pregunta no puede estar vacía.")
+
+        if self.provider == "gemini":
+            gemini = GeminiMusicTutor(api_key=self.api_key, model=self.model)
+            yield from gemini.stream_ask_general(
+                clean_question,
+                history=history,
+                composition_context=composition_context,
+            )
+            return
+
+        if not self.api_key and self.provider != "openai_compatible":
+            raise RuntimeError(
+                f"Falta la API key para {self.provider_label}. "
+                "Configúrala en Ajustes o define la variable de entorno correspondiente."
+            )
+
+        messages = self._build_general_http_messages(
+            clean_question,
+            history=history,
+            composition_context=composition_context,
+        )
+        yield from self._stream_http_provider(messages, system_prompt=GENERAL_TUTOR_SYSTEM_PROMPT)
+
+    def _stream_http_provider(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        system_prompt: str,
+    ) -> Iterator[str]:
+        if self._http_client is not None:
+            # Injected test client: fall back cleanly to non-streaming call
+            text = (
+                self._call_anthropic(messages, system_prompt=system_prompt)
+                if self.provider == "anthropic"
+                else self._call_openai_compatible(messages, system_prompt=system_prompt)
+            )
+            if text:
+                yield text
+            return
+
+        if self.provider == "anthropic":
+            yield from self._stream_anthropic(messages, system_prompt=system_prompt)
+        else:
+            yield from self._stream_openai_compatible(messages, system_prompt=system_prompt)
+
+    def _stream_anthropic(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        system_prompt: str,
+    ) -> Iterator[str]:
+        import httpx
+
+        base = self.base_url or "https://api.anthropic.com"
+        url = f"{base}/v1/messages" if not base.endswith("/v1/messages") else base
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "max_tokens": 2048,
+            "stream": True,
+            "system": system_prompt,
+            "messages": messages,
+        }
+        yielded = False
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                with client.stream("POST", url, headers=headers, json=payload) as response:
+                    if response.status_code >= 400:
+                        raw = response.read().decode("utf-8", errors="ignore")[:200]
+                        raise _friendly_http_provider_error(
+                            self.provider_label, self.model, response.status_code, raw
+                        )
+                    for line in response.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            continue
+                        try:
+                            evt = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(evt, dict) and evt.get("type") == "content_block_delta":
+                            delta = evt.get("delta")
+                            if isinstance(delta, dict) and delta.get("type") == "text_delta":
+                                text = str(delta.get("text") or "")
+                                if text:
+                                    yielded = True
+                                    yield text
+        except TutorAPIError:
+            raise
+        except Exception as exc:
+            raise TutorAPIError(
+                f"No se pudo conectar con {self.provider_label} ({type(exc).__name__}).",
+                status_code=502,
+            ) from exc
+
+        if not yielded:
+            raise TutorAPIError(
+                f"{self.provider_label} devolvió una respuesta vacía. Intenta de nuevo.",
+                status_code=502,
+            )
+
+    def _stream_openai_compatible(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        system_prompt: str,
+    ) -> Iterator[str]:
+        import httpx
+
+        if not self.base_url:
+            raise TutorAPIError(
+                f"Falta configurar la URL base (Base URL) para {self.provider_label}.",
+                status_code=400,
+            )
+        url = (
+            self.base_url
+            if self.base_url.endswith("/chat/completions")
+            else f"{self.base_url}/chat/completions"
+        )
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.provider == "openrouter":
+            headers["HTTP-Referer"] = "https://github.com/nbazaes/music-ai-tutor"
+            headers["X-Title"] = "Music AI Tutor"
+
+        payload = {
+            "model": self.model,
+            "stream": True,
+            "messages": [{"role": "system", "content": system_prompt}, *messages],
+        }
+        yielded = False
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                with client.stream("POST", url, headers=headers, json=payload) as response:
+                    if response.status_code >= 400:
+                        raw = response.read().decode("utf-8", errors="ignore")[:200]
+                        raise _friendly_http_provider_error(
+                            self.provider_label, self.model, response.status_code, raw
+                        )
+                    for line in response.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            continue
+                        try:
+                            evt = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = evt.get("choices") if isinstance(evt, dict) else None
+                        if not choices or not isinstance(choices[0], dict):
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        piece = delta.get("content") if isinstance(delta, dict) else ""
+                        if isinstance(piece, str) and piece:
+                            yielded = True
+                            yield piece
+        except TutorAPIError:
+            raise
+        except Exception as exc:
+            raise TutorAPIError(
+                f"No se pudo conectar con {self.provider_label} ({type(exc).__name__}).",
+                status_code=502,
+            ) from exc
+
+        if not yielded:
+            raise TutorAPIError(
+                f"{self.provider_label} devolvió una respuesta vacía. Intenta de nuevo.",
+                status_code=502,
+            )
 

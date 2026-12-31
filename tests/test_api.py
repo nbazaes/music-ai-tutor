@@ -256,3 +256,126 @@ def test_chat_returns_friendly_503_when_gemini_is_overloaded(tmp_path: Path) -> 
     assert "saturado" in detail
     assert "503" in detail
 
+
+def test_general_chat_without_song(tmp_path: Path) -> None:
+    store = SongStore(root_dir=tmp_path / "web_songs")
+    mock_client = _MockClient()
+    tutor = GeminiMusicTutor(api_key="test-key", client=mock_client)
+    app = create_app(store=store, tutor=tutor, cache_root=tmp_path)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/v1/chat",
+        json={"question": "¿Cómo funciona una cadencia II-V-I?", "history": []},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "tónica" in body["answer"]
+    assert body["bar_range"] is None
+    assert body["uncertain_bars"] == []
+    assert mock_client.models.last_call is not None
+    assert "II-V-I" in mock_client.models.last_call["contents"][0]["parts"][0]["text"]
+
+
+def test_streaming_chat_endpoints(tmp_path: Path) -> None:
+    class _Chunk:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    class _StreamModels:
+        def generate_content_stream(self, **kwargs: Any) -> Any:
+            yield _Chunk("Hola ")
+            yield _Chunk("**músico**!")
+
+    class _StreamClient:
+        models = _StreamModels()
+
+    store = SongStore(root_dir=tmp_path / "web_songs")
+    tutor = GeminiMusicTutor(api_key="test-key", client=_StreamClient())
+    app = create_app(store=store, tutor=tutor, cache_root=tmp_path)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/v1/chat/stream",
+        json={"question": "Salúdame", "history": []},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    lines = [line for line in resp.text.splitlines() if line.startswith("data: ")]
+    assert len(lines) == 3
+    assert '"type": "delta"' in lines[0]
+    assert "Hola " in lines[0]
+    assert "**músico**!" in lines[1]
+    assert '"type": "done"' in lines[2]
+
+
+def test_categories_projects_and_composition_context(tmp_path: Path) -> None:
+    wav_path, _ = synthesize_progression_wav(
+        tmp_path / "idea_propia.wav",
+        [([40], [64, 67, 71]), ([47], [63, 66, 71])],
+        bar_duration=2.0,
+    )
+    store = SongStore(root_dir=tmp_path / "web_songs")
+    mock_client = _MockClient()
+    tutor = GeminiMusicTutor(api_key="test-key", client=mock_client)
+    app = create_app(store=store, tutor=tutor, analyzer=_fake_analyze_song, cache_root=tmp_path)
+    client = TestClient(app)
+
+    # 1. Create a composition project
+    proj_resp = client.post(
+        "/api/v1/projects",
+        json={"name": "EP Acústico", "goal": "Balada nostálgica en Mi menor", "target_key": "E minor"},
+    )
+    assert proj_resp.status_code == 201
+    project_id = proj_resp.json()["project_id"]
+
+    # 2. Upload song as "own" linked to the project
+    with wav_path.open("rb") as fh:
+        up = client.post(
+            "/api/v1/songs",
+            files={"file": ("idea_propia.wav", fh, "audio/wav")},
+            data={"category": "own", "project_id": project_id},
+        )
+    assert up.status_code == 202
+    song_id = up.json()["song_id"]
+    _wait_ready(client, song_id)
+
+    # 3. Filter songs by category
+    own_list = client.get("/api/v1/songs?category=own").json()
+    ref_list = client.get("/api/v1/songs?category=reference").json()
+    assert len(own_list) == 1
+    assert own_list[0]["category"] == "own"
+    assert own_list[0]["project_id"] == project_id
+    assert len(ref_list) == 0
+
+    # 4. General composition chat injects the project & own song harmonic digest
+    chat = client.post(
+        "/api/v1/chat",
+        json={
+            "question": "¿Cómo puedo desarrollar el puente de mi canción?",
+            "project_id": project_id,
+            "include_own_songs": True,
+        },
+    )
+    assert chat.status_code == 200
+    assert mock_client.models.last_call is not None
+    sent_text = mock_client.models.last_call["contents"][0]["parts"][0]["text"]
+    assert "EP Acústico" in sent_text
+    assert "idea_propia.wav" in sent_text
+
+    # 5. Move song category to reference
+    moved = client.patch(
+        f"/api/v1/songs/{song_id}/meta",
+        json={"category": "reference", "project_id": None},
+    )
+    assert moved.status_code == 200
+    assert moved.json()["category"] == "reference"
+    assert moved.json()["project_id"] is None
+
+    # 6. Delete project
+    del_proj = client.delete(f"/api/v1/projects/{project_id}")
+    assert del_proj.status_code == 204
+
+
+
+
