@@ -111,14 +111,16 @@ def analyze_song(
     _release_gpu_memory(resolved_device)
 
     # Step 3a: Chord recognition on harmonic mix (bass + other)
-    _notify(on_progress, f"Paso 3/4: Detectando acordes ({chord_backend}), notas (Basic Pitch) y tonalidad...")
+    _notify(on_progress, f"Paso 3/4: Detectando acordes ({chord_backend})...")
     chord_result = detect_chords(stems.harmonic, backend=chord_backend)
 
     # Step 3b: Basic Pitch note transcription on bass and other stems
+    _notify(on_progress, "Paso 3/4: Transcribiendo notas de bajo y armonía (Basic Pitch)...")
     bass_events = transcribe_notes(stems.bass, source="bass")
     other_events = transcribe_notes(stems.other, source="other")
 
     # Step 3c: Global key estimation reusing CQT chroma when available (avoids duplicate HPSS+CQT)
+    _notify(on_progress, "Paso 3/4: Estimando tonalidad global...")
     if chord_result.frame_chroma is not None and chord_result.frame_chroma.size > 0:
         key_estimate = estimate_key_from_chroma(chord_result.frame_chroma)
     else:

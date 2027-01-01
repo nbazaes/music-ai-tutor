@@ -54,6 +54,7 @@ class MongoSongStore:
         self._db = self._client[db_name]
         self._songs = self._db["songs"]
         self._projects = self._db["projects"]
+        self._chats = self._db["chats"]
 
         self.audio_root = (audio_root or (DEFAULT_CACHE_DIR / "web_songs")).resolve()
         self.audio_root.mkdir(parents=True, exist_ok=True)
@@ -109,6 +110,8 @@ class MongoSongStore:
                     "filename": status.filename,
                     "status": status.status,
                     "progress": status.progress,
+                    "progress_pct": status.progress_pct,
+                    "stage": status.stage,
                     "error": status.error,
                     "category": status.category,
                     "project_id": status.project_id,
@@ -128,6 +131,8 @@ class MongoSongStore:
             filename=doc["filename"],
             status=doc["status"],
             progress=doc.get("progress", ""),
+            progress_pct=int(doc.get("progress_pct", 0) or 0),
+            stage=doc.get("stage"),
             error=doc.get("error"),
             category=doc.get("category", "reference"),
             project_id=doc.get("project_id"),
@@ -195,6 +200,8 @@ class MongoSongStore:
             filename=doc["filename"],
             status=doc["status"],
             progress=doc.get("progress", ""),
+            progress_pct=int(doc.get("progress_pct", 0) or 0),
+            stage=doc.get("stage"),
             error=doc.get("error"),
             category=doc.get("category", "reference"),
             project_id=doc.get("project_id"),
@@ -223,6 +230,7 @@ class MongoSongStore:
         res = self._songs.delete_one({"_id": song_id})
         if sdir.exists():
             shutil.rmtree(sdir)
+        self.clear_chat_history(f"song:{song_id}")
         return res.deleted_count > 0
 
     def update_bar_chord(self, song_id: str, bar_number: int, user_chord: str | None) -> SongAnalysis:
@@ -439,3 +447,43 @@ class MongoSongStore:
         if ref_digests:
             payload["reference_songs"] = ref_digests
         return payload
+
+    # ------------------------------------------------------------------
+    # Persistent Chat History (per song, project, or general tutor)
+    # ------------------------------------------------------------------
+
+    def get_chat_history(self, scope_id: str) -> list[dict[str, str]]:
+        doc = self._chats.find_one({"_id": scope_id})
+        if not doc or not isinstance(doc.get("messages"), list):
+            return []
+        return [
+            {"role": str(m["role"]), "content": str(m["content"])}
+            for m in doc["messages"]
+            if isinstance(m, dict)
+            and m.get("role") in ("user", "model")
+            and isinstance(m.get("content"), str)
+        ]
+
+    def append_chat_turn(
+        self,
+        scope_id: str,
+        question: str,
+        answer: str,
+        *,
+        max_messages: int = 100,
+    ) -> list[dict[str, str]]:
+        history = self.get_chat_history(scope_id)
+        history.append({"role": "user", "content": question})
+        history.append({"role": "model", "content": answer})
+        trimmed = history[-max_messages:]
+        self._chats.update_one(
+            {"_id": scope_id},
+            {"$set": {"messages": trimmed, "updated_at": _now_iso()}},
+            upsert=True,
+        )
+        return trimmed
+
+    def clear_chat_history(self, scope_id: str) -> bool:
+        res = self._chats.delete_one({"_id": scope_id})
+        return res.deleted_count > 0
+

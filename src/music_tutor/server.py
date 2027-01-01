@@ -134,6 +134,33 @@ class GeneralChatRequest(BaseModel):
     reference_song_ids: list[str] = Field(default_factory=list)
 
 
+class ChatHistoryResponse(BaseModel):
+    """Persisted conversation history for a song, project, or general tutor scope."""
+
+    scope_id: str
+    messages: list[ChatMessage] = Field(default_factory=list)
+
+
+def _infer_progress_stage(message: str) -> tuple[str, int]:
+    """Infer a machine-readable stage name and approximate percentage from a pipeline message."""
+    low = (message or "").lower()
+    if "caché" in low or "completado" in low:
+        return "done", 100
+    if "paso 4/4" in low or "fusionando" in low:
+        return "fusion", 92
+    if "tonalidad" in low:
+        return "key", 84
+    if "basic pitch" in low or "transcribiendo" in low:
+        return "notes", 74
+    if "paso 3/4" in low or "acordes" in low:
+        return "chords", 60
+    if "paso 2/4" in low or "tempo" in low or "secciones" in low:
+        return "structure", 40
+    if "paso 1/4" in low or "demucs" in low or "separando" in low:
+        return "separation", 18
+    return "starting", 10
+
+
 def _resolve_cors_origins(explicit_origins: list[str] | None) -> list[str]:
     if explicit_origins is not None:
         return explicit_origins
@@ -258,12 +285,15 @@ def create_app(
     ) -> None:
         try:
             def _on_progress(msg: str) -> None:
+                stage, pct = _infer_progress_stage(msg)
                 song_store.set_status(
                     JobStatus(
                         song_id=song_id,
                         filename=filename,
                         status="running",
                         progress=msg,
+                        progress_pct=pct,
+                        stage=stage,
                         category=category,
                         project_id=project_id,
                     )
@@ -298,6 +328,8 @@ def create_app(
                         filename=filename,
                         status="ready",
                         progress="Análisis completado.",
+                        progress_pct=100,
+                        stage="done",
                         category=category,
                         project_id=project_id,
                     )
@@ -309,6 +341,8 @@ def create_app(
                     filename=filename,
                     status="error",
                     progress="Error durante el análisis.",
+                    progress_pct=0,
+                    stage="error",
                     error=str(exc),
                     category=category,
                     project_id=project_id,
@@ -343,6 +377,8 @@ def create_app(
                 filename=existing.filename,
                 status="ready",
                 progress="Cargado desde caché local.",
+                progress_pct=100,
+                stage="done",
                 category=category,
                 project_id=clean_project_id,
             )
@@ -354,6 +390,8 @@ def create_app(
             filename=filename,
             status="queued",
             progress="En cola para análisis...",
+            progress_pct=5,
+            stage="queued",
             category=category,
             project_id=clean_project_id,
         )
@@ -593,16 +631,51 @@ def create_app(
         *,
         model: str,
         provider: str,
+        on_complete: Callable[[str], None] | None = None,
     ) -> Iterator[str]:
+        collected: list[str] = []
         try:
             for text in chunks:
                 if text:
+                    collected.append(text)
                     yield f"data: {json.dumps({'type': 'delta', 'text': text}, ensure_ascii=False)}\n\n"
+            full_text = "".join(collected).strip()
+            if on_complete is not None and full_text:
+                try:
+                    on_complete(full_text)
+                except Exception:
+                    pass
             yield f"data: {json.dumps({'type': 'done', 'model': model, 'provider': provider}, ensure_ascii=False)}\n\n"
         except (ValueError, TutorAPIError, RuntimeError) as exc:
             yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
         except Exception as exc:
             yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+
+    def _general_chat_scope(project_id: str | None) -> str:
+        clean = project_id.strip() if project_id and project_id.strip() else None
+        return f"project:{clean}" if clean else "general"
+
+    @api.get("/chat/history", response_model=ChatHistoryResponse, tags=["tutor"])
+    def get_general_chat_history(project_id: str | None = None) -> ChatHistoryResponse:
+        scope_id = _general_chat_scope(project_id)
+        msgs = [ChatMessage(**m) for m in song_store.get_chat_history(scope_id)]
+        return ChatHistoryResponse(scope_id=scope_id, messages=msgs)
+
+    @api.delete("/chat/history", status_code=204, tags=["tutor"])
+    def delete_general_chat_history(project_id: str | None = None) -> Response:
+        song_store.clear_chat_history(_general_chat_scope(project_id))
+        return Response(status_code=204)
+
+    @api.get("/songs/{song_id}/chat/history", response_model=ChatHistoryResponse, tags=["tutor"])
+    def get_song_chat_history(song_id: str) -> ChatHistoryResponse:
+        scope_id = f"song:{song_id}"
+        msgs = [ChatMessage(**m) for m in song_store.get_chat_history(scope_id)]
+        return ChatHistoryResponse(scope_id=scope_id, messages=msgs)
+
+    @api.delete("/songs/{song_id}/chat/history", status_code=204, tags=["tutor"])
+    def delete_song_chat_history(song_id: str) -> Response:
+        song_store.clear_chat_history(f"song:{song_id}")
+        return Response(status_code=204)
 
     @api.post("/chat", response_model=TutorResponse, tags=["tutor"])
     def chat_general(payload: GeneralChatRequest) -> TutorResponse:
@@ -613,11 +686,17 @@ def create_app(
             reference_song_ids=payload.reference_song_ids,
         )
         try:
-            return active_tutor.ask_general(
+            response = active_tutor.ask_general(
                 payload.question,
                 history=payload.history,
                 composition_context=composition_context,
             )
+            song_store.append_chat_turn(
+                _general_chat_scope(payload.project_id),
+                payload.question,
+                response.answer,
+            )
+            return response
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except TutorAPIError as exc:
@@ -629,6 +708,7 @@ def create_app(
     def chat_general_stream(payload: GeneralChatRequest) -> StreamingResponse:
         active_tutor = _resolve_active_tutor()
         provider = getattr(active_tutor, "provider", "gemini")
+        scope_id = _general_chat_scope(payload.project_id)
         composition_context = song_store.build_composition_context(
             project_id=payload.project_id,
             include_own_songs=payload.include_own_songs,
@@ -640,7 +720,14 @@ def create_app(
             composition_context=composition_context,
         )
         return StreamingResponse(
-            _sse_stream(chunks, model=active_tutor.model, provider=provider),
+            _sse_stream(
+                chunks,
+                model=active_tutor.model,
+                provider=provider,
+                on_complete=lambda answer: song_store.append_chat_turn(
+                    scope_id, payload.question, answer
+                ),
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -656,7 +743,7 @@ def create_app(
 
         active_tutor = _resolve_active_tutor()
         try:
-            return active_tutor.ask(
+            response = active_tutor.ask(
                 analysis,
                 payload.question,
                 start_bar=payload.start_bar,
@@ -664,6 +751,10 @@ def create_app(
                 history=payload.history,
                 override_key=payload.override_key,
             )
+            song_store.append_chat_turn(
+                f"song:{song_id}", payload.question, response.answer
+            )
+            return response
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except TutorAPIError as exc:
@@ -691,7 +782,14 @@ def create_app(
             override_key=payload.override_key,
         )
         return StreamingResponse(
-            _sse_stream(chunks, model=active_tutor.model, provider=provider),
+            _sse_stream(
+                chunks,
+                model=active_tutor.model,
+                provider=provider,
+                on_complete=lambda answer: song_store.append_chat_turn(
+                    f"song:{song_id}", payload.question, answer
+                ),
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

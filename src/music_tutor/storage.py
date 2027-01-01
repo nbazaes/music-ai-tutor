@@ -54,6 +54,8 @@ class JobStatus(BaseModel):
     filename: str
     status: Literal["queued", "running", "ready", "error"]
     progress: str = ""
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    stage: str | None = None
     error: str | None = None
     category: SongCategory = "reference"
     project_id: str | None = None
@@ -68,6 +70,8 @@ class SongSummary(BaseModel):
     filename: str
     status: Literal["queued", "running", "ready", "error"]
     progress: str = ""
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    stage: str | None = None
     error: str | None = None
     category: SongCategory = "reference"
     project_id: str | None = None
@@ -333,6 +337,8 @@ class SongStore:
             filename=new_status.filename,
             status=new_status.status,
             progress=new_status.progress,
+            progress_pct=new_status.progress_pct,
+            stage=new_status.stage,
             error=new_status.error,
             category=new_status.category,
             project_id=new_status.project_id,
@@ -372,6 +378,8 @@ class SongStore:
                 filename=status.filename,
                 status=status.status,
                 progress=status.progress,
+                progress_pct=status.progress_pct,
+                stage=status.stage,
                 error=status.error,
                 category=status.category,
                 project_id=status.project_id,
@@ -390,6 +398,7 @@ class SongStore:
         if not sdir.exists():
             return False
         shutil.rmtree(sdir)
+        self.clear_chat_history(f"song:{song_id}")
         return True
 
     def update_bar_chord(self, song_id: str, bar_number: int, user_chord: str | None) -> SongAnalysis:
@@ -625,3 +634,58 @@ class SongStore:
         if ref_digests:
             payload["reference_songs"] = ref_digests
         return payload
+
+    # ------------------------------------------------------------------
+    # Persistent Chat History (per song, project, or general tutor)
+    # ------------------------------------------------------------------
+
+    def _chat_file(self, scope_id: str) -> Path:
+        safe = "".join(ch if ch.isalnum() or ch in ("-", "_", ":") else "_" for ch in scope_id)
+        safe = safe.replace(":", "__").strip("_") or "general"
+        chats_dir = self.root_dir / "_chats"
+        chats_dir.mkdir(parents=True, exist_ok=True)
+        return chats_dir / f"{safe}.json"
+
+    def get_chat_history(self, scope_id: str) -> list[dict[str, str]]:
+        path = self._chat_file(scope_id)
+        if not path.exists():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return [
+                    {"role": str(m["role"]), "content": str(m["content"])}
+                    for m in raw
+                    if isinstance(m, dict)
+                    and m.get("role") in ("user", "model")
+                    and isinstance(m.get("content"), str)
+                ]
+        except Exception:
+            return []
+        return []
+
+    def append_chat_turn(
+        self,
+        scope_id: str,
+        question: str,
+        answer: str,
+        *,
+        max_messages: int = 100,
+    ) -> list[dict[str, str]]:
+        history = self.get_chat_history(scope_id)
+        history.append({"role": "user", "content": question})
+        history.append({"role": "model", "content": answer})
+        trimmed = history[-max_messages:]
+        self._chat_file(scope_id).write_text(
+            json.dumps(trimmed, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return trimmed
+
+    def clear_chat_history(self, scope_id: str) -> bool:
+        path = self._chat_file(scope_id)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
+
