@@ -807,7 +807,7 @@ button:disabled {
 
 .chord-rail {
   display: flex;
-  gap: 12px;
+  gap: 0;
   overflow-x: auto;
   scroll-snap-type: x proximity;
   padding: 10px 4px 14px;
@@ -815,22 +815,121 @@ button:disabled {
   scrollbar-color: var(--border-strong) transparent;
 }
 
-/* ~4 visible cards on desktop without crowding */
+/* Measure column on the timeline (~4 measures visible on desktop) */
+.bar-measure {
+  flex: 0 0 calc(100% / 4);
+  min-width: 192px;
+  max-width: 310px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 10px;
+  border-right: 1.5px solid var(--border-strong);
+  position: relative;
+}
+
+.bar-measure:first-child {
+  padding-left: 2px;
+}
+
+.bar-measure:last-child {
+  border-right: none;
+  padding-right: 2px;
+}
+
+.bar-measure.has-split {
+  min-width: 248px;
+}
+
+.bar-measure.section-start:not(:first-child) {
+  border-left: 2.5px solid var(--accent-brass);
+  padding-left: 12px;
+}
+
+.bar-measure-ruler {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.bar-measure.selected .bar-measure-ruler {
+  background: var(--accent-brass-soft);
+  border-color: rgba(200, 125, 26, 0.4);
+}
+
+.bar-measure.playing .bar-measure-ruler {
+  background: var(--accent-brass);
+  border-color: var(--accent-brass);
+}
+
+.bar-measure-ruler-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bar-measure-num {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.bar-measure.playing .bar-measure-num,
+.bar-measure.playing .bar-measure-time {
+  color: var(--bg-surface);
+}
+
+.bar-measure-section {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(27, 25, 23, 0.08);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-measure.playing .bar-measure-section {
+  background: rgba(255, 253, 249, 0.24);
+  color: var(--bg-surface);
+}
+
+.bar-measure-time {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.bar-measure-cards {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+}
+
+/* Individual chord card inside a measure */
 .bar-card {
   position: relative;
-  flex: 0 0 calc((100% - 36px) / 4);
-  min-width: 170px;
-  max-width: 240px;
-  scroll-snap-align: start;
+  min-width: 0;
   background: var(--bg-surface);
   border: 1.5px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  padding: 14px 16px 15px;
+  padding: 12px 14px 13px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 14px;
-  min-height: 148px;
+  gap: 10px;
+  min-height: 132px;
   cursor: pointer;
   user-select: none;
   box-shadow: var(--shadow-card);
@@ -839,6 +938,15 @@ button:disabled {
     border-color 160ms ease,
     box-shadow 200ms var(--ease-out-expo),
     background-color 160ms ease;
+}
+
+.bar-card.split {
+  padding: 10px 10px 11px;
+  border-radius: var(--radius-md);
+}
+
+.bar-card.split .bar-chord-main {
+  font-size: 1.32rem;
 }
 
 .bar-card:hover {
@@ -1817,8 +1925,8 @@ button:disabled {
     max-height: 620px;
   }
 
-  .bar-card {
-    flex: 0 0 calc((100% - 24px) / 3);
+  .bar-measure {
+    flex: 0 0 calc(100% / 3);
   }
 }
 
@@ -1844,9 +1952,13 @@ button:disabled {
     justify-content: space-between;
   }
 
-  .bar-card {
-    flex: 0 0 calc((100% - 12px) / 2);
-    min-width: 148px;
+  .bar-measure {
+    flex: 0 0 calc(100% / 2);
+    min-width: 164px;
+  }
+
+  .bar-measure.has-split {
+    min-width: 215px;
   }
 
   .bar-detail-grid {
@@ -2904,3 +3016,208 @@ button:disabled {
   width: 15px;
   height: 15px;
 }
+
+/* ==========================================================================
+   Roman Numerals, Export Menu & Stems Mixer
+   ========================================================================== */
+
+.bar-roman {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-brass-ink);
+  background: var(--accent-brass-soft);
+  border: 1px solid rgba(200, 125, 26, 0.22);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  line-height: 1.35;
+}
+
+.bar-roman.empty {
+  color: var(--text-muted);
+  background: transparent;
+  border-color: transparent;
+  padding: 1px 2px;
+}
+
+.bar-roman.detail {
+  font-size: 0.82rem;
+  padding: 2px 9px;
+}
+
+.song-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.export-dropdown-wrap {
+  position: relative;
+}
+
+.export-trigger.active {
+  border-color: var(--accent-brass);
+  color: var(--accent-brass-ink);
+  background: var(--accent-brass-soft);
+}
+
+.export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 190px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  padding: 6px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.export-menu-item {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.export-menu-item:hover {
+  background: var(--accent-brass-soft);
+  color: var(--accent-brass-ink);
+}
+
+/* Stems Mixer Panel inside AudioPlayerBar */
+.stems-mixer-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stems-mixer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stems-mixer-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.stems-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 820px) {
+  .stems-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stem-channel {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+
+.stem-channel.solo {
+  border-color: var(--accent-brass);
+  background: var(--accent-brass-soft);
+}
+
+.stem-channel.muted {
+  opacity: 0.56;
+}
+
+.stem-channel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.stem-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stem-btns {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.stem-pill-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 120ms ease;
+}
+
+.stem-pill-btn.mute.active {
+  background: var(--status-terracotta);
+  border-color: var(--status-terracotta);
+  color: #fff;
+}
+
+.stem-pill-btn.solo.active {
+  background: var(--accent-brass);
+  border-color: var(--accent-brass);
+  color: #fff;
+}
+
+.stem-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stem-slider {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent-brass);
+  cursor: pointer;
+}
+
+.stem-vol-pct {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  min-width: 30px;
+  text-align: right;
+}
+

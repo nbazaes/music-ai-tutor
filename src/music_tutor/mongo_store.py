@@ -21,7 +21,7 @@ from music_tutor.storage import (
     _respell_bar_for_key,
     summarize_analysis_for_composition,
 )
-from music_tutor.theory import pitch_class_table_for_key
+from music_tutor.theory import chord_to_roman_numeral, pitch_class_table_for_key
 
 
 def _now_iso() -> str:
@@ -231,12 +231,21 @@ class MongoSongStore:
             raise KeyError(f"Análisis no encontrado para {song_id}")
 
         clean_chord = user_chord.strip() if isinstance(user_chord, str) and user_chord.strip() else None
+        tonic, mode = analysis.key.tonic, analysis.key.mode
         found = False
         new_bars: list[BarAnalysis] = []
         for bar in analysis.bars:
             if bar.bar == bar_number:
                 found = True
-                new_bars.append(bar.model_copy(update={"user_chord": clean_chord}))
+                effective = clean_chord or bar.selected_chord
+                new_bars.append(
+                    bar.model_copy(
+                        update={
+                            "user_chord": clean_chord,
+                            "roman_numeral": chord_to_roman_numeral(effective, tonic, mode),
+                        }
+                    )
+                )
             else:
                 new_bars.append(bar)
         if not found:
@@ -253,7 +262,10 @@ class MongoSongStore:
 
         new_key = parse_key_string(key_str)
         table = pitch_class_table_for_key(new_key.tonic, new_key.mode)
-        respelled_bars = [_respell_bar_for_key(bar, table) for bar in analysis.bars]
+        respelled_bars = [
+            _respell_bar_for_key(bar, table, tonic=new_key.tonic, mode=new_key.mode)
+            for bar in analysis.bars
+        ]
         new_meta = {
             **analysis.metadata,
             "enharmonic_preference": "sharps" if "D#" in table else "flats",

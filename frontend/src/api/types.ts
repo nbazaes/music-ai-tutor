@@ -147,6 +147,14 @@ export interface KeyEstimate {
   user_override: boolean;
 }
 
+export type StemName = "vocals" | "bass" | "drums" | "other";
+export type ExportFormat = "midi" | "chordpro" | "txt" | "json";
+
+export interface StemsResponse {
+  available: boolean;
+  stems: StemName[];
+}
+
 export interface SubBarChord {
   start: number;
   end: number;
@@ -156,6 +164,7 @@ export interface SubBarChord {
   detected_notes: string[];
   confidence: number;
   uncertain: boolean;
+  roman_numeral?: string | null;
 }
 
 export interface BarAnalysis {
@@ -175,6 +184,7 @@ export interface BarAnalysis {
   confidence: number;
   uncertain: boolean;
   user_chord: string | null;
+  roman_numeral?: string | null;
 }
 
 export interface SongAnalysis {

@@ -1,4 +1,7 @@
-import type { SongAnalysis } from "../api/types";
+import { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import { getSongExportUrl } from "../api/client";
+import type { ExportFormat, SongAnalysis } from "../api/types";
 import { ALL_KEYS } from "../constants/music";
 import { useI18n } from "../i18n/I18nContext";
 import { SectionPills } from "./SectionPills";
@@ -21,6 +24,22 @@ export function SongMetaBar({
   onSelectRange,
 }: SongMetaBarProps) {
   const { t } = useI18n();
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        exportWrapRef.current &&
+        !exportWrapRef.current.contains(event.target as Node)
+      ) {
+        setExportOpen(false);
+      }
+    }
+    window.addEventListener("mousedown", handleOutsideClick);
+    return () => window.removeEventListener("mousedown", handleOutsideClick);
+  }, [exportOpen]);
 
   const bpmRange = analysis.metadata?.bpm_range;
   const hasVariableBpm =
@@ -46,13 +65,53 @@ export function SongMetaBar({
     !analysis.key.user_override &&
     Boolean(analysis.key.relative_key);
 
+  const exportItems: { format: ExportFormat; label: string }[] = [
+    { format: "midi", label: t.exportMidi },
+    { format: "chordpro", label: t.exportChordPro },
+    { format: "txt", label: t.exportLeadSheet },
+    { format: "json", label: t.exportJson },
+  ];
+
   return (
     <section className="surface-card song-header-card">
       <div className="song-header-top">
         <div className="song-title-group">
-          <h2 className="song-filename" title={analysis.filename}>
-            {analysis.filename}
-          </h2>
+          <div className="song-title-row">
+            <h2 className="song-filename" title={analysis.filename}>
+              {analysis.filename}
+            </h2>
+
+            <div ref={exportWrapRef} className="export-dropdown-wrap">
+              <button
+                type="button"
+                className={`btn-secondary-sm export-trigger${exportOpen ? " active" : ""}`}
+                aria-expanded={exportOpen}
+                aria-haspopup="menu"
+                onClick={() => setExportOpen((prev) => !prev)}
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>{t.exportBtn}</span>
+              </button>
+
+              {exportOpen && (
+                <div className="export-menu" role="menu">
+                  {exportItems.map((item) => (
+                    <a
+                      key={item.format}
+                      role="menuitem"
+                      className="export-menu-item"
+                      href={getSongExportUrl(analysis.song_id, item.format)}
+                      download
+                      onClick={() => setExportOpen(false)}
+                    >
+                      {item.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="meta-chips">
             <span className="meta-chip tabular">{bpmText}</span>
             <span className="meta-chip tabular">{t.barsCount(analysis.bars.length)}</span>

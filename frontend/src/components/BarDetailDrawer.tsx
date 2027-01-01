@@ -80,6 +80,11 @@ export function BarDetailDrawer({
         <div className="bar-detail-identity">
           <span className="bar-detail-num tabular">#{bar.bar}</span>
           <h3 className="bar-detail-chord">{activeChord}</h3>
+          {bar.roman_numeral && (
+            <span className="bar-roman detail tabular" title={t.romanLabel}>
+              {bar.roman_numeral}
+            </span>
+          )}
           <span className="meta-chip" style={{ textTransform: "capitalize" }}>
             {bar.section}
           </span>
@@ -202,7 +207,9 @@ export function BarDetailDrawer({
             {bar.chords.length > 1 ? (
               bar.chords.map((sub, idx) => (
                 <span key={`${sub.chord}-${idx}`} className="note-chip tabular">
-                  {sub.chord} ({Math.round(sub.confidence * 100)}%)
+                  {sub.chord}
+                  {sub.roman_numeral ? ` · ${sub.roman_numeral}` : ""} (
+                  {Math.round(sub.confidence * 100)}%)
                 </span>
               ))
             ) : (

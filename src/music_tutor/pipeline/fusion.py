@@ -700,6 +700,33 @@ def fuse_song_analysis(
     # Tie-break relative major/minor using section starts/ends, phrases, and chord durations
     final_key = effective_key if effective_key.user_override else disambiguate_relative_key(effective_key, bars)
 
+    # Populate functional Roman numerals relative to the final resolved key
+    from music_tutor.theory import chord_to_roman_numeral
+
+    enriched_bars: list[BarAnalysis] = []
+    for bar in bars:
+        enriched_sub = [
+            sc.model_copy(
+                update={
+                    "roman_numeral": chord_to_roman_numeral(
+                        sc.chord, final_key.tonic, final_key.mode
+                    )
+                }
+            )
+            for sc in bar.chords
+        ]
+        bar_chord = bar.user_chord or bar.selected_chord
+        enriched_bars.append(
+            bar.model_copy(
+                update={
+                    "chords": enriched_sub,
+                    "roman_numeral": chord_to_roman_numeral(
+                        bar_chord, final_key.tonic, final_key.mode
+                    ),
+                }
+            )
+        )
+
     return SongAnalysis(
         song_id=song_id,
         filename=filename,
@@ -709,6 +736,6 @@ def fuse_song_analysis(
         downbeats=[round(d, 4) for d in downbeats],
         key=final_key,
         sections=sections,
-        bars=bars,
+        bars=enriched_bars,
         metadata=meta,
     )

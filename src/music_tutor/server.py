@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from music_tutor.cache import DEFAULT_CACHE_DIR
+from music_tutor.exporter import ExportFormat, export_song
 from music_tutor.models import SongAnalysis
 from music_tutor.mongo_store import MongoSongStore
 from music_tutor.pipeline.chords import ChordBackend
@@ -33,6 +34,7 @@ from music_tutor.storage import (
     SongCategory,
     SongStore,
     SongSummary,
+    enrich_analysis_roman_numerals,
 )
 from music_tutor.tutor import (
     ChatMessage,
@@ -41,6 +43,9 @@ from music_tutor.tutor import (
     TutorAPIError,
     TutorResponse,
 )
+
+VALID_MIXER_STEMS: tuple[str, ...] = ("vocals", "bass", "drums", "other")
+VALID_ALL_STEMS: frozenset[str] = frozenset((*VALID_MIXER_STEMS, "harmonic"))
 
 API_VERSION = "0.3.0"
 API_PREFIX = "/api/v1"
@@ -77,6 +82,13 @@ class HealthResponse(BaseModel):
     detected_device: str = "cpu"
     gpu_name: str | None = None
     storage_backend: Literal["local", "mongodb"] = "local"
+
+
+class StemsResponse(BaseModel):
+    """Availability and list of separated Demucs stems for a song."""
+
+    available: bool
+    stems: list[str] = Field(default_factory=list)
 
 
 class UpdateBarChordRequest(BaseModel):
@@ -433,6 +445,34 @@ def create_app(
             raise HTTPException(status_code=404, detail="Canción no encontrada.")
         return status
 
+    def _find_stems_dir(song_id: str) -> Path | None:
+        safe_id = "".join(ch for ch in song_id if ch.isalnum() or ch in ("-", "_"))
+        if not safe_id or safe_id != song_id:
+            raise ValueError(f"ID de canción inválido: {song_id!r}")
+
+        candidates: list[Path] = []
+        analysis = song_store.get_analysis(song_id)
+        if analysis is not None:
+            demucs_model = analysis.metadata.get("demucs_model")
+            if isinstance(demucs_model, str) and demucs_model and demucs_model != "htdemucs":
+                candidates.append(cache_root / safe_id / f"stems_{demucs_model}")
+
+        candidates.append(cache_root / safe_id / "stems")
+        song_cache_dir = cache_root / safe_id
+        if song_cache_dir.exists():
+            for child in sorted(song_cache_dir.iterdir()):
+                if child.is_dir() and child.name.startswith("stems") and child not in candidates:
+                    candidates.append(child)
+
+        audio_path = song_store.get_audio_path(song_id)
+        if audio_path is not None:
+            candidates.append(audio_path.parent / "stems")
+
+        for directory in candidates:
+            if directory.exists() and any((directory / f"{s}.wav").exists() for s in VALID_MIXER_STEMS):
+                return directory
+        return None
+
     @api.get("/songs/{song_id}", response_model=SongAnalysis, tags=["analysis"])
     def get_song_analysis(song_id: str) -> SongAnalysis:
         try:
@@ -441,7 +481,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if analysis is None:
             raise HTTPException(status_code=404, detail="Análisis no disponible todavía.")
-        return analysis
+        return enrich_analysis_roman_numerals(analysis)
 
     @api.delete("/songs/{song_id}", status_code=204, tags=["songs"])
     def delete_song(song_id: str) -> Response:
@@ -462,6 +502,58 @@ def create_app(
         if audio_path is None:
             raise HTTPException(status_code=404, detail="Archivo de audio no encontrado.")
         return FileResponse(str(audio_path))
+
+    @api.get("/songs/{song_id}/stems", response_model=StemsResponse, tags=["songs"])
+    def list_song_stems(song_id: str) -> StemsResponse:
+        try:
+            stems_dir = _find_stems_dir(song_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if stems_dir is None:
+            return StemsResponse(available=False, stems=[])
+        available = [s for s in VALID_MIXER_STEMS if (stems_dir / f"{s}.wav").exists()]
+        return StemsResponse(available=bool(available), stems=available)
+
+    @api.get("/songs/{song_id}/stems/{stem_name}", tags=["songs"])
+    def get_song_stem_audio(song_id: str, stem_name: str) -> FileResponse:
+        clean_stem = stem_name.strip().lower()
+        if clean_stem not in VALID_ALL_STEMS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stem inválido: {stem_name!r}. Usa: {', '.join(sorted(VALID_ALL_STEMS))}",
+            )
+        try:
+            stems_dir = _find_stems_dir(song_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if stems_dir is None:
+            raise HTTPException(status_code=404, detail="Stems no disponibles para esta canción.")
+        stem_path = stems_dir / f"{clean_stem}.wav"
+        if not stem_path.exists():
+            raise HTTPException(status_code=404, detail=f"Stem '{clean_stem}' no encontrado.")
+        return FileResponse(str(stem_path), media_type="audio/wav")
+
+    @api.get("/songs/{song_id}/export", tags=["analysis"])
+    def export_song_analysis(song_id: str, format: ExportFormat = "midi") -> Response:
+        try:
+            analysis = song_store.get_analysis(song_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if analysis is None:
+            raise HTTPException(status_code=404, detail="Análisis no disponible todavía.")
+        enriched = enrich_analysis_roman_numerals(analysis)
+        content, media_type, ext = export_song(enriched, format)
+        safe_stem = "".join(
+            ch if ch.isalnum() or ch in ("-", "_", " ") else "_"
+            for ch in Path(enriched.filename).stem
+        ).strip() or song_id
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_stem}.{ext}"',
+            },
+        )
 
     @api.patch("/songs/{song_id}/bars/{bar_number}", response_model=SongAnalysis, tags=["analysis"])
     def patch_bar_chord(

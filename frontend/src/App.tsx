@@ -10,6 +10,7 @@ import {
   getSongAnalysis,
   getSongAudioUrl,
   getSongStatus,
+  getSongStems,
   listProjects,
   listSongs,
   setConnectionConfig,
@@ -31,6 +32,7 @@ import type {
   SongAnalysis,
   SongCategory,
   SongSummary,
+  StemName,
   UiChatMessage,
   UpdateSongMetaRequest,
 } from "./api/types";
@@ -72,6 +74,8 @@ export function App() {
   const [inspectedBar, setInspectedBar] = useState<number | null>(null);
   const [loopActive, setLoopActive] = useState(false);
   const [playingBar, setPlayingBar] = useState<number | null>(null);
+  const [playingTime, setPlayingTime] = useState<number | null>(null);
+  const [availableStems, setAvailableStems] = useState<StemName[]>([]);
   const [autoFollow, setAutoFollow] = useState(true);
 
   const [chatMessages, setChatMessages] = useState<UiChatMessage[]>([]);
@@ -209,11 +213,17 @@ export function App() {
       setEndBar(null);
       setInspectedBar(null);
       setPlayingBar(null);
+      setPlayingTime(null);
+      setAvailableStems([]);
       setChatMessages([]);
 
       try {
-        const data = await getSongAnalysis(songId);
+        const [data, stemsRes] = await Promise.all([
+          getSongAnalysis(songId),
+          getSongStems(songId).catch(() => ({ available: false, stems: [] as StemName[] })),
+        ]);
         setAnalysis(data);
+        setAvailableStems(stemsRes.available ? stemsRes.stems : []);
         setStatusMessage(null);
         setStatusIsError(false);
         setView("studio");
@@ -350,12 +360,13 @@ export function App() {
       if (!target) return;
       jumpToTime(target.start);
       setPlayingBar(barNumber);
+      setPlayingTime(target.start);
     },
     [analysis, jumpToTime],
   );
 
   const handleSelectBar = useCallback(
-    (barNumber: number, shiftKey: boolean) => {
+    (barNumber: number, shiftKey: boolean, jumpTime?: number) => {
       if (shiftKey && startBar !== null) {
         const nextStart = Math.min(startBar, barNumber);
         const nextEnd = Math.max(endBar ?? startBar, barNumber);
@@ -364,9 +375,13 @@ export function App() {
       } else {
         setInspectedBar((prev) => (prev === barNumber ? null : barNumber));
         handleSelectRange(barNumber, barNumber);
+        if (typeof jumpTime === "number") {
+          jumpToTime(jumpTime);
+          setPlayingTime(jumpTime);
+        }
       }
     },
-    [endBar, handleSelectRange, startBar],
+    [endBar, handleSelectRange, jumpToTime, startBar],
   );
 
   const handleToggleLoop = useCallback(() => {
@@ -391,15 +406,17 @@ export function App() {
   const handleTimeUpdate = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const tNow = audio.currentTime;
+    let tNow = audio.currentTime;
 
     if (loopActive && selectionBounds && tNow >= selectionBounds.end - 0.04) {
       audio.currentTime = selectionBounds.start;
+      tNow = selectionBounds.start;
       if (audio.paused) {
         void audio.play().catch(() => {});
       }
     }
 
+    setPlayingTime(tNow);
     if (!analysis) return;
     const active = analysis.bars.find((b) => tNow >= b.start && tNow < b.end);
     setPlayingBar(active ? active.bar : null);
@@ -647,6 +664,7 @@ export function App() {
               endBar={endBar}
               inspectedBar={inspectedBar}
               playingBar={playingBar}
+              playingTime={playingTime}
               autoFollow={autoFollow}
               onToggleAutoFollow={setAutoFollow}
               onSelectBar={handleSelectBar}
@@ -664,7 +682,9 @@ export function App() {
 
             <AudioPlayerBar
               audioRef={audioRef}
+              songId={analysis.song_id}
               audioUrl={getSongAudioUrl(analysis.song_id)}
+              availableStems={availableStems}
               durationHint={analysis.duration}
               bars={analysis.bars}
               startBar={startBar}

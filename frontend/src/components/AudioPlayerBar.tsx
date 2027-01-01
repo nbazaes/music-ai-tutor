@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import {
   Pause,
   Play,
   Repeat,
+  RotateCcw,
   SkipBack,
   SkipForward,
+  Sliders,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
-import type { BarAnalysis } from "../api/types";
+import { getSongStemUrl } from "../api/client";
+import type { BarAnalysis, StemName } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
 
 export interface SelectionBounds {
@@ -19,7 +22,9 @@ export interface SelectionBounds {
 
 interface AudioPlayerBarProps {
   audioRef: RefObject<HTMLAudioElement | null>;
+  songId: string;
   audioUrl: string;
+  availableStems: StemName[];
   durationHint: number;
   bars: BarAnalysis[];
   startBar: number | null;
@@ -35,6 +40,20 @@ interface AudioPlayerBarProps {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25] as const;
 
+const DEFAULT_STEM_VOLUMES: Record<StemName, number> = {
+  vocals: 1,
+  bass: 1,
+  drums: 1,
+  other: 1,
+};
+
+const DEFAULT_STEM_MUTED: Record<StemName, boolean> = {
+  vocals: false,
+  bass: false,
+  drums: false,
+  other: false,
+};
+
 function formatClock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const mins = Math.floor(seconds / 60);
@@ -44,7 +63,9 @@ function formatClock(seconds: number): string {
 
 export function AudioPlayerBar({
   audioRef,
+  songId,
   audioUrl,
+  availableStems,
   durationHint,
   bars,
   startBar,
@@ -59,6 +80,7 @@ export function AudioPlayerBar({
 }: AudioPlayerBarProps) {
   const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const stemRefs = useRef<Partial<Record<StemName, HTMLAudioElement | null>>>({});
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -66,14 +88,94 @@ export function AudioPlayerBar({
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [muted, setMuted] = useState(false);
 
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [stemVolumes, setStemVolumes] = useState<Record<StemName, number>>(DEFAULT_STEM_VOLUMES);
+  const [stemMuted, setStemMuted] = useState<Record<StemName, boolean>>(DEFAULT_STEM_MUTED);
+  const [soloStem, setSoloStem] = useState<StemName | null>(null);
+
   const hasSelection = selectionBounds !== null && startBar !== null && endBar !== null;
   const effectiveDuration = duration > 0 ? duration : durationHint || 1;
+  const hasStems = availableStems.length > 0;
 
+  // Stems mode engages automatically as soon as the user mutes, solos, or tweaks any stem volume
+  const stemsActive = useMemo(() => {
+    if (!hasStems) return false;
+    if (soloStem !== null) return true;
+    return availableStems.some(
+      (stem) => stemMuted[stem] || stemVolumes[stem] < 0.99,
+    );
+  }, [availableStems, hasStems, soloStem, stemMuted, stemVolumes]);
+
+  // Reset player & stem mixer when song changes
   useEffect(() => {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(durationHint || 0);
+    setStemVolumes(DEFAULT_STEM_VOLUMES);
+    setStemMuted(DEFAULT_STEM_MUTED);
+    setSoloStem(null);
+    setMixerOpen(false);
   }, [audioUrl, durationHint]);
+
+  // Keep master <audio> muted when stems mixer is actively driving audio output
+  const syncStemLevelsAndMaster = useCallback(() => {
+    const master = audioRef.current;
+    if (master) {
+      master.muted = stemsActive ? true : muted;
+      master.playbackRate = playbackRate;
+    }
+
+    for (const stem of availableStems) {
+      const el = stemRefs.current[stem];
+      if (!el) continue;
+      el.playbackRate = playbackRate;
+      if (!stemsActive) {
+        if (!el.paused) el.pause();
+        continue;
+      }
+      const isSilenced =
+        muted || (soloStem !== null ? soloStem !== stem : stemMuted[stem]);
+      el.volume = isSilenced ? 0 : Math.min(1, Math.max(0, stemVolumes[stem]));
+      el.muted = isSilenced;
+    }
+  }, [audioRef, availableStems, muted, playbackRate, soloStem, stemMuted, stemVolumes, stemsActive]);
+
+  useEffect(() => {
+    syncStemLevelsAndMaster();
+    const master = audioRef.current;
+    if (!master || !stemsActive) return;
+
+    // Align and start stems if master is already playing when stemsActive turns on
+    for (const stem of availableStems) {
+      const el = stemRefs.current[stem];
+      if (!el) continue;
+      if (Math.abs(el.currentTime - master.currentTime) > 0.08 && el.readyState >= 1) {
+        el.currentTime = master.currentTime;
+      }
+      if (!master.paused && el.paused) {
+        void el.play().catch(() => {});
+      } else if (master.paused && !el.paused) {
+        el.pause();
+      }
+    }
+  }, [audioRef, availableStems, stemsActive, syncStemLevelsAndMaster]);
+
+  const syncStemsToMasterTime = useCallback(
+    (forceSeek = false) => {
+      if (!stemsActive) return;
+      const master = audioRef.current;
+      if (!master) return;
+      const target = master.currentTime;
+      for (const stem of availableStems) {
+        const el = stemRefs.current[stem];
+        if (!el || el.readyState < 1) continue;
+        if (forceSeek || Math.abs(el.currentTime - target) > 0.09) {
+          el.currentTime = target;
+        }
+      }
+    },
+    [audioRef, availableStems, stemsActive],
+  );
 
   // Keyboard Space to play/pause when not focused in an input
   useEffect(() => {
@@ -138,6 +240,7 @@ export function AudioPlayerBar({
     const nextTime = ratio * effectiveDuration;
     audio.currentTime = nextTime;
     setCurrentTime(nextTime);
+    syncStemsToMasterTime(true);
     onTimeUpdate();
   }
 
@@ -151,17 +254,23 @@ export function AudioPlayerBar({
 
   function handleRateChange(nextRate: number) {
     setPlaybackRate(nextRate);
-    if (audioRef.current) {
-      audioRef.current.playbackRate = nextRate;
-    }
   }
 
   function handleToggleMute() {
-    const next = !muted;
-    setMuted(next);
-    if (audioRef.current) {
-      audioRef.current.muted = next;
-    }
+    setMuted((prev) => !prev);
+  }
+
+  function handleResetMixer() {
+    setStemVolumes(DEFAULT_STEM_VOLUMES);
+    setStemMuted(DEFAULT_STEM_MUTED);
+    setSoloStem(null);
+  }
+
+  function stemLabel(stem: StemName): string {
+    if (stem === "vocals") return t.stemVocals;
+    if (stem === "bass") return t.stemBass;
+    if (stem === "drums") return t.stemDrums;
+    return t.stemOther;
   }
 
   const progressPct = Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100));
@@ -178,20 +287,71 @@ export function AudioPlayerBar({
         ref={audioRef}
         src={audioUrl}
         preload="metadata"
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onPlay={() => {
+          setIsPlaying(true);
+          if (stemsActive) {
+            const target = audioRef.current?.currentTime ?? 0;
+            for (const stem of availableStems) {
+              const el = stemRefs.current[stem];
+              if (!el) continue;
+              if (el.readyState >= 1 && Math.abs(el.currentTime - target) > 0.06) {
+                el.currentTime = target;
+              }
+              void el.play().catch(() => {});
+            }
+          }
+        }}
+        onPause={() => {
+          setIsPlaying(false);
+          for (const stem of availableStems) {
+            const el = stemRefs.current[stem];
+            if (el && !el.paused) el.pause();
+          }
+        }}
+        onEnded={() => {
+          setIsPlaying(false);
+          for (const stem of availableStems) {
+            const el = stemRefs.current[stem];
+            if (el && !el.paused) el.pause();
+          }
+        }}
+        onSeeked={() => syncStemsToMasterTime(true)}
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) setDuration(d);
           e.currentTarget.playbackRate = playbackRate;
-          e.currentTarget.muted = muted;
+          e.currentTarget.muted = stemsActive ? true : muted;
         }}
         onTimeUpdate={(e) => {
           setCurrentTime(e.currentTarget.currentTime);
+          syncStemsToMasterTime(false);
           onTimeUpdate();
         }}
       />
+
+      {/* Hidden synchronized stem audio elements (mounted only when mixer is open or active) */}
+      {(mixerOpen || stemsActive) &&
+        availableStems.map((stem) => (
+          <audio
+            key={`${songId}-${stem}`}
+            ref={(el) => {
+              stemRefs.current[stem] = el;
+            }}
+            src={getSongStemUrl(songId, stem)}
+            preload="auto"
+            onLoadedMetadata={(e) => {
+              e.currentTarget.playbackRate = playbackRate;
+              const master = audioRef.current;
+              if (master && stemsActive) {
+                e.currentTarget.currentTime = master.currentTime;
+                if (!master.paused) {
+                  void e.currentTarget.play().catch(() => {});
+                }
+              }
+              syncStemLevelsAndMaster();
+            }}
+          />
+        ))}
 
       <div className="transport-main-row">
         <div className="transport-controls">
@@ -282,6 +442,18 @@ export function AudioPlayerBar({
         </span>
 
         <div className="transport-right-tools">
+          {hasStems && (
+            <button
+              type="button"
+              className={`loop-toggle-btn stems-toggle-btn${mixerOpen || stemsActive ? " active" : ""}`}
+              aria-expanded={mixerOpen}
+              onClick={() => setMixerOpen((prev) => !prev)}
+            >
+              <Sliders size={14} aria-hidden="true" />
+              <span>{stemsActive ? t.stemsActiveBadge : t.stemsToggle}</span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`loop-toggle-btn${loopActive ? " active" : ""}`}
@@ -329,6 +501,86 @@ export function AudioPlayerBar({
           </button>
         </div>
       </div>
+
+      {hasStems && mixerOpen && (
+        <div className="stems-mixer-panel">
+          <div className="stems-mixer-header">
+            <span className="stems-mixer-title">{t.stemsToggle}</span>
+            {stemsActive && (
+              <button
+                type="button"
+                className="btn-ghost-sm"
+                onClick={handleResetMixer}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>{t.stemsReset}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="stems-grid">
+            {availableStems.map((stem) => {
+              const isSolo = soloStem === stem;
+              const isMuted = stemMuted[stem] || (soloStem !== null && soloStem !== stem);
+              const volPct = Math.round(stemVolumes[stem] * 100);
+              return (
+                <div
+                  key={stem}
+                  className={`stem-channel${isMuted ? " muted" : ""}${isSolo ? " solo" : ""}`}
+                >
+                  <div className="stem-channel-top">
+                    <span className="stem-name">{stemLabel(stem)}</span>
+                    <div className="stem-btns">
+                      <button
+                        type="button"
+                        className={`stem-pill-btn mute${stemMuted[stem] ? " active" : ""}`}
+                        title={t.stemMuteTitle}
+                        aria-pressed={stemMuted[stem]}
+                        onClick={() =>
+                          setStemMuted((prev) => ({ ...prev, [stem]: !prev[stem] }))
+                        }
+                      >
+                        {t.stemMuteShort}
+                      </button>
+                      <button
+                        type="button"
+                        className={`stem-pill-btn solo${isSolo ? " active" : ""}`}
+                        title={t.stemSoloTitle}
+                        aria-pressed={isSolo}
+                        onClick={() =>
+                          setSoloStem((prev) => (prev === stem ? null : stem))
+                        }
+                      >
+                        {t.stemSoloShort}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="stem-slider-row">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      className="stem-slider"
+                      aria-label={stemLabel(stem)}
+                      value={volPct}
+                      onChange={(e) => {
+                        const nextVal = Number(e.target.value) / 100;
+                        setStemVolumes((prev) => ({ ...prev, [stem]: nextVal }));
+                        if (nextVal > 0 && stemMuted[stem]) {
+                          setStemMuted((prev) => ({ ...prev, [stem]: false }));
+                        }
+                      }}
+                    />
+                    <span className="stem-vol-pct tabular">{volPct}%</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

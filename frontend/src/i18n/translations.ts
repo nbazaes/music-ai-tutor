@@ -280,6 +280,27 @@ export const TRANSLATIONS = {
     compositionOwnCount: (n: number) =>
       n === 1 ? "1 canción propia en memoria" : `${n} canciones propias en memoria`,
     compositionNoOwnYet: "Sube canciones propias para que la IA asesore con tus ideas",
+
+    // Stems mixer, Roman numerals, export, and measure timeline
+    stemsToggle: "Mezclador de stems",
+    stemsActiveBadge: "Stems activos",
+    stemsReset: "Restaurar mezcla",
+    stemsLoading: "Cargando stems…",
+    stemVocals: "Voz",
+    stemBass: "Bajo",
+    stemDrums: "Batería",
+    stemOther: "Armonía / Otros",
+    stemMuteShort: "M",
+    stemSoloShort: "S",
+    stemMuteTitle: "Silenciar pista",
+    stemSoloTitle: "Solo (escuchar solo esta pista)",
+    romanLabel: "Grado",
+    exportBtn: "Exportar",
+    exportMidi: "MIDI (.mid)",
+    exportChordPro: "ChordPro (.cho)",
+    exportLeadSheet: "Hoja de acordes (.txt)",
+    exportJson: "Análisis JSON (.json)",
+    measureLabel: (n: number) => `Compás ${n}`,
   },
 
   en: {
@@ -553,6 +574,27 @@ export const TRANSLATIONS = {
     compositionOwnCount: (n: number) =>
       n === 1 ? "1 own song in context" : `${n} own songs in context`,
     compositionNoOwnYet: "Upload own songs so the AI can advise using your ideas",
+
+    // Stems mixer, Roman numerals, export, and measure timeline
+    stemsToggle: "Stems mixer",
+    stemsActiveBadge: "Stems active",
+    stemsReset: "Reset mix",
+    stemsLoading: "Loading stems…",
+    stemVocals: "Vocals",
+    stemBass: "Bass",
+    stemDrums: "Drums",
+    stemOther: "Harmony / Other",
+    stemMuteShort: "M",
+    stemSoloShort: "S",
+    stemMuteTitle: "Mute track",
+    stemSoloTitle: "Solo track",
+    romanLabel: "Degree",
+    exportBtn: "Export",
+    exportMidi: "MIDI (.mid)",
+    exportChordPro: "ChordPro (.cho)",
+    exportLeadSheet: "Lead sheet (.txt)",
+    exportJson: "Analysis JSON (.json)",
+    measureLabel: (n: number) => `Bar ${n}`,
   },
 } as const;
 

@@ -1,67 +1,87 @@
-import type { BarAnalysis } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
 
-interface BarCardProps {
-  bar: BarAnalysis;
+export interface ChordSlotProps {
+  barNumber: number;
+  chord: string;
+  romanNumeral: string | null;
+  confidence: number;
+  uncertain: boolean;
+  edited: boolean;
   isSelected: boolean;
   isInspected: boolean;
   isPlaying: boolean;
-  onSelect: (barNumber: number, shiftKey: boolean) => void;
+  isSplit: boolean;
+  flexWeight: number;
+  onSelect: (shiftKey: boolean) => void;
 }
 
 export function BarCard({
-  bar,
+  barNumber,
+  chord,
+  romanNumeral,
+  confidence,
+  uncertain,
+  edited,
   isSelected,
   isInspected,
   isPlaying,
+  isSplit,
+  flexWeight,
   onSelect,
-}: BarCardProps) {
+}: ChordSlotProps) {
   const { t } = useI18n();
-  const displayChord = bar.user_chord ?? bar.selected_chord;
-  const confPct = Math.round(bar.confidence * 100);
-  const isLowConf = !bar.user_chord && bar.confidence < 0.58;
+  const confPct = Math.round(confidence * 100);
+  const isLowConf = !edited && confidence < 0.58;
 
   const classes = ["bar-card"];
+  if (isSplit) classes.push("split");
   if (isSelected) classes.push("selected");
   if (isInspected) classes.push("inspected");
   if (isPlaying) classes.push("playing");
-  if (bar.user_chord) {
+  if (edited) {
     classes.push("edited");
-  } else if (bar.uncertain) {
+  } else if (uncertain) {
     classes.push("uncertain");
   }
 
   return (
     <button
       type="button"
-      data-bar={bar.bar}
       className={classes.join(" ")}
+      style={{ flex: `${Math.max(0.25, flexWeight)} 1 0%` }}
       aria-pressed={isSelected || isInspected}
-      aria-label={`#${bar.bar} ${displayChord}, ${t.confidenceLabel(confPct)}`}
-      onClick={(e) => onSelect(bar.bar, e.shiftKey)}
+      aria-label={`#${barNumber} ${chord}${romanNumeral ? ` (${romanNumeral})` : ""}, ${t.confidenceLabel(confPct)}`}
+      onClick={(e) => onSelect(e.shiftKey)}
     >
       <div className="bar-card-head">
-        <span className="bar-number tabular">#{bar.bar}</span>
-        {bar.user_chord ? (
+        {romanNumeral ? (
+          <span className="bar-roman tabular" title={`${t.romanLabel}: ${romanNumeral}`}>
+            {romanNumeral}
+          </span>
+        ) : (
+          <span className="bar-roman empty tabular">—</span>
+        )}
+
+        {edited ? (
           <span className="bar-flag edited">{t.editedBadge}</span>
-        ) : bar.uncertain ? (
+        ) : uncertain ? (
           <span className="bar-flag uncertain">{t.uncertainBadge}</span>
         ) : null}
       </div>
 
-      <div className="bar-chord-main" title={displayChord}>
-        {displayChord}
+      <div className="bar-chord-main" title={chord}>
+        {chord}
       </div>
 
       <div className="bar-confidence">
         <div className="conf-track" aria-hidden="true">
           <div
-            className={`conf-fill${bar.user_chord ? " edited" : isLowConf ? " low" : ""}`}
-            style={{ transform: `scaleX(${bar.user_chord ? 1 : confPct / 100})` }}
+            className={`conf-fill${edited ? " edited" : isLowConf ? " low" : ""}`}
+            style={{ transform: `scaleX(${edited ? 1 : confPct / 100})` }}
           />
         </div>
         <span className={`conf-pct tabular${isLowConf ? " low" : ""}`}>
-          {bar.user_chord ? "100%" : `${confPct}%`}
+          {edited ? "100%" : `${confPct}%`}
         </span>
       </div>
     </button>

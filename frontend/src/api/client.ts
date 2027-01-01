@@ -5,6 +5,7 @@ import type {
   CompositionProject,
   ConnectionConfig,
   CreateProjectRequest,
+  ExportFormat,
   GeneralChatRequest,
   HealthResponse,
   JobStatus,
@@ -13,6 +14,8 @@ import type {
   SongAnalysis,
   SongCategory,
   SongSummary,
+  StemName,
+  StemsResponse,
   TutorResponse,
   UpdateSongMetaRequest,
 } from "./types";
@@ -220,6 +223,18 @@ export async function deleteSong(songId: string): Promise<void> {
 
 export function getSongAudioUrl(songId: string): string {
   return `${getApiV1()}/songs/${encodeURIComponent(songId)}/audio`;
+}
+
+export function getSongStems(songId: string): Promise<StemsResponse> {
+  return requestJson<StemsResponse>(`/songs/${encodeURIComponent(songId)}/stems`);
+}
+
+export function getSongStemUrl(songId: string, stem: StemName): string {
+  return `${getApiV1()}/songs/${encodeURIComponent(songId)}/stems/${encodeURIComponent(stem)}`;
+}
+
+export function getSongExportUrl(songId: string, format: ExportFormat): string {
+  return `${getApiV1()}/songs/${encodeURIComponent(songId)}/export?format=${encodeURIComponent(format)}`;
 }
 
 export function updateBarChord(

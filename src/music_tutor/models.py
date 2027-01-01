@@ -82,6 +82,7 @@ class SubBarChord(BaseModel):
     detected_notes: list[str]
     confidence: float = Field(..., ge=0.0, le=1.0)
     uncertain: bool
+    roman_numeral: str | None = None
 
 
 class BarAnalysis(BaseModel):
@@ -105,6 +106,7 @@ class BarAnalysis(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     uncertain: bool
     user_chord: str | None = None
+    roman_numeral: str | None = None
 
 
 class SongAnalysis(BaseModel):

@@ -16,6 +16,7 @@ from music_tutor.cache import DEFAULT_CACHE_DIR
 from music_tutor.models import BarAnalysis, ChordCandidate, SongAnalysis, SubBarChord
 from music_tutor.pipeline.key import parse_key_string
 from music_tutor.theory import (
+    chord_to_roman_numeral,
     pitch_class_table_for_key,
     respell_chord_symbol,
     respell_pitch_class,
@@ -120,7 +121,46 @@ def summarize_analysis_for_composition(
     }
 
 
-def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysis:
+def _apply_roman_numerals_to_bar(bar: BarAnalysis, tonic: str, mode: str) -> BarAnalysis:
+    """Populate roman_numeral on a bar and all of its sub-bar chords."""
+    new_chords = [
+        sc.model_copy(
+            update={"roman_numeral": chord_to_roman_numeral(sc.chord, tonic, mode)}
+        )
+        for sc in bar.chords
+    ]
+    effective_chord = bar.user_chord or bar.selected_chord
+    return bar.model_copy(
+        update={
+            "chords": new_chords,
+            "roman_numeral": chord_to_roman_numeral(effective_chord, tonic, mode),
+        }
+    )
+
+
+def enrich_analysis_roman_numerals(analysis: SongAnalysis) -> SongAnalysis:
+    """Ensure every bar and sub-bar chord has an up-to-date roman_numeral for the song key."""
+    tonic, mode = analysis.key.tonic, analysis.key.mode
+    needs_update = any(
+        b.roman_numeral is None or any(sc.roman_numeral is None for sc in b.chords)
+        for b in analysis.bars
+    )
+    if not needs_update:
+        return analysis
+    return analysis.model_copy(
+        update={
+            "bars": [_apply_roman_numerals_to_bar(b, tonic, mode) for b in analysis.bars]
+        }
+    )
+
+
+def _respell_bar_for_key(
+    bar: BarAnalysis,
+    table: tuple[str, ...],
+    *,
+    tonic: str | None = None,
+    mode: str | None = None,
+) -> BarAnalysis:
     """Return a new BarAnalysis with all detected notes and chords respelled for the key."""
     new_bass_events = [
         ev.model_copy(
@@ -167,10 +207,17 @@ def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysi
             detected_notes=[respell_pitch_class(n, table) for n in sc.detected_notes],
             confidence=sc.confidence,
             uncertain=sc.uncertain,
+            roman_numeral=(
+                chord_to_roman_numeral(respell_chord_symbol(sc.chord, table), tonic, mode)
+                if tonic and mode
+                else sc.roman_numeral
+            ),
         )
         for sc in bar.chords
     ]
     selected_parts = [respell_chord_symbol(p.strip(), table) for p in bar.selected_chord.split("|")]
+    new_selected = " | ".join(selected_parts)
+    effective_chord = bar.user_chord or new_selected
     return bar.model_copy(
         update={
             "bass_notes": [respell_pitch_class(n, table) for n in bar.bass_notes],
@@ -179,7 +226,12 @@ def _respell_bar_for_key(bar: BarAnalysis, table: tuple[str, ...]) -> BarAnalysi
             "note_events": new_other_events,
             "chord_candidates": new_candidates,
             "chords": new_chords,
-            "selected_chord": " | ".join(selected_parts),
+            "selected_chord": new_selected,
+            "roman_numeral": (
+                chord_to_roman_numeral(effective_chord, tonic, mode)
+                if tonic and mode
+                else bar.roman_numeral
+            ),
         }
     )
 
@@ -347,12 +399,21 @@ class SongStore:
             raise KeyError(f"Análisis no encontrado para {song_id}")
 
         clean_chord = user_chord.strip() if isinstance(user_chord, str) and user_chord.strip() else None
+        tonic, mode = analysis.key.tonic, analysis.key.mode
         found = False
         new_bars: list[BarAnalysis] = []
         for bar in analysis.bars:
             if bar.bar == bar_number:
                 found = True
-                new_bars.append(bar.model_copy(update={"user_chord": clean_chord}))
+                effective = clean_chord or bar.selected_chord
+                new_bars.append(
+                    bar.model_copy(
+                        update={
+                            "user_chord": clean_chord,
+                            "roman_numeral": chord_to_roman_numeral(effective, tonic, mode),
+                        }
+                    )
+                )
             else:
                 new_bars.append(bar)
         if not found:
@@ -370,7 +431,10 @@ class SongStore:
 
         new_key = parse_key_string(key_str)
         table = pitch_class_table_for_key(new_key.tonic, new_key.mode)
-        respelled_bars = [_respell_bar_for_key(bar, table) for bar in analysis.bars]
+        respelled_bars = [
+            _respell_bar_for_key(bar, table, tonic=new_key.tonic, mode=new_key.mode)
+            for bar in analysis.bars
+        ]
         new_meta = {
             **analysis.metadata,
             "enharmonic_preference": "sharps" if "D#" in table else "flats",
