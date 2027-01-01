@@ -1,0 +1,19 @@
+# Docker Compose override for NVIDIA GPU (CUDA) acceleration.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.cuda.yml up --build -d
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.cuda
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
