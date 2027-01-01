@@ -1,8 +1,8 @@
 # Music AI Tutor
 
-Tutor de armonía musical con IA: subes una canción, se analiza automáticamente por compás (separación de pistas, tempo/estructura, acordes, notas y tonalidad) y puedes escuchar fragmentos en bucle, corregir acordes o tonalidad y preguntarle sobre su armonía a un tutor **multi-LLM** (Gemini, Claude, OpenAI, OpenRouter, DeepSeek u Ollama/OpenAI-compatible).
+Tutor de armonía musical con IA: subes una canción, se analiza automáticamente por compás (separación de pistas, tempo/estructura, acordes, notas, grados romanos y tonalidad) y puedes escuchar fragmentos en bucle, mezclar stems, exportar a MIDI/ChordPro, organizar proyectos de composición, corregir acordes o tonalidad y conversar en tiempo real (streaming SSE con historial persistente) con un tutor **multi-LLM** (Gemini, Claude, OpenAI, OpenRouter, DeepSeek u Ollama/OpenAI-compatible).
 
-Soporta ejecución **local (CPU)** con perfil rápido o máximo, y ejecución **remota en un homeserver con GPU NVIDIA (CUDA)** configurable directamente desde la interfaz web.
+Soporta despliegue completo en **Docker / Docker Compose** (CPU o **GPU NVIDIA CUDA** con MongoDB + Nginx), ejecución **local (CPU)** con perfil rápido o máximo, y ejecución **remota en un homeserver con GPU NVIDIA (CUDA)** configurable directamente desde la interfaz web.
 
 ---
 
@@ -25,17 +25,114 @@ Soporta ejecución **local (CPU)** con perfil rápido o máximo, y ejecución **
 
 ## Requisitos del sistema
 
+### Para despliegue con Docker (recomendado)
+- **Docker Engine** y **Docker Compose v2** (`docker compose`)
+- **GPU NVIDIA (opcional, muy recomendada):** drivers NVIDIA funcionando (`nvidia-smi`) + [**NVIDIA Container Toolkit**](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) para usar `docker-compose.cuda.yml`
+- **Proveedor LLM:** API key de cualquiera de los proveedores soportados (o un servidor local como Ollama)
+
+### Para instalación manual (sin Docker)
 - **OS:** Linux x86_64 (recomendado para servidor/homeserver) o macOS
 - **Python:** **3.11** (gestionado con [`uv`](https://docs.astral.sh/uv/))
 - **Node.js:** **20+** (solo para el frontend web)
 - **Herramientas de sistema:** `ffmpeg` y `libsndfile`
+- **Base de datos (opcional):** MongoDB 7+ si configuras `MONGODB_URI` (si no se define, usa almacenamiento local en disco automáticamente)
 - **GPU (opcional, muy recomendada):** NVIDIA con soporte CUDA (probado para GPUs de 4 GB VRAM como **GTX 1650** gracias a la limpieza automática de VRAM entre pasos y la cola de 1 análisis simultáneo)
 - **Opcional (solo para `--chord-backend chordino`):** `sonic-annotator` + plugin Vamp `nnls-chroma`
 - **Proveedor LLM:** API key de cualquiera de los proveedores soportados (o un servidor local como Ollama)
 
 ---
 
-## Instalación local (CPU)
+## Instalación con Docker (Recomendada)
+
+El repositorio incluye una configuración completa de **Docker Compose** que levanta todo el stack listo para usar:
+
+- **`nginx`** (`docker/Dockerfile.nginx` + `docker/nginx.conf`): compila el frontend React/Vite y sirve la app web + proxy reverso hacia `/api/` y `/docs` en el mismo origen (soporta streaming SSE sin buffering, HTTP `Range` para audio y subidas de hasta 110 MB).
+- **`backend`** (`Dockerfile` para CPU / `Dockerfile.cuda` para GPU NVIDIA CUDA 12.4): API FastAPI + pipeline de análisis con Python 3.11, `ffmpeg` y `libsndfile1`.
+- **`mongo`** (`mongo:7`): persistencia de canciones, análisis, proyectos de composición e historial de chat con healthcheck automático.
+- **Volúmenes persistentes:**
+  - `mongo_data` → `/data/db` (base de datos MongoDB).
+  - `music_data` → `/data/cache` (pesos descargados de Demucs/Hugging Face, stems separados, archivos de audio y ajustes cifrados).
+
+### 1. Clonar el repositorio y configurar variables (opcional)
+
+```bash
+git clone https://github.com/nbazaes/music-ai-tutor.git
+cd music-ai-tutor
+```
+
+Si deseas personalizar el puerto o precargar API keys de respaldo mediante variables de entorno, crea un archivo `.env` en la raíz del proyecto (este archivo está ignorado por Git y Docker):
+
+```env
+# Puerto expuesto por Nginx (por defecto 8080)
+APP_PORT=8080
+
+# API keys opcionales (también puedes guardarlas cifradas desde Ajustes en la web)
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+OPENROUTER_API_KEY=
+DEEPSEEK_API_KEY=
+```
+
+> **Tip:** no es obligatorio definir API keys en `.env`. Puedes levantar el stack directamente y configurar tu proveedor y API key desde **Ajustes → Proveedor de IA (Tutor)** en la interfaz web (se guardan cifradas en el volumen `music_data`).
+
+### 2. Opción A: Levantar en modo CPU
+
+```bash
+docker compose up --build -d
+```
+
+### 3. Opción B: Levantar con aceleración GPU NVIDIA (CUDA 12.4)
+
+Si tu equipo o homeserver tiene una GPU NVIDIA (p. ej. **GTX 1650**, RTX 20xx/30xx/40xx):
+
+1. Asegúrate de tener instalados los drivers NVIDIA (`nvidia-smi` debe responder) y el **NVIDIA Container Toolkit**:
+   ```bash
+   # En Ubuntu / Debian (si aún no lo tienes instalado)
+   sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+   sudo nvidia-ctk runtime configure --runtime=docker
+   sudo systemctl restart docker
+   ```
+2. Levanta el stack combinando el compose base con el override de CUDA (`docker-compose.cuda.yml`):
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.cuda.yml up --build -d
+   ```
+
+> **Nota sobre la primera compilación y primer análisis:** la imagen `Dockerfile.cuda` descarga las ruedas CUDA 12.4 de PyTorch (`torch==2.6.0`, `torchaudio==2.6.0`). Al analizar la primera canción se descargarán los pesos de Demucs y `all-in-one-infer` en el volumen `music_data`, por lo que los análisis posteriores serán inmediatos y no volverán a descargarlos.
+
+### 4. Verificar y acceder a la aplicación
+
+- **Interfaz web:** `http://localhost:8080` (o `http://<IP_DEL_SERVIDOR>:8080` desde otro dispositivo en tu red local / Tailscale)
+- **Documentación API (Swagger UI):** `http://localhost:8080/docs`
+- **Comprobar salud, GPU y almacenamiento:**
+  ```bash
+  curl http://localhost:8080/api/v1/health
+  ```
+  Deberías ver `"status": "ok"`, `"storage_backend": "mongodb"`, y si usaste el modo CUDA, `"detected_device": "cuda"` junto con `"gpu_name"`.
+
+### 5. Comandos útiles de Docker
+
+```bash
+# Ver logs en vivo del backend (o de todos los servicios sin especificar nombre)
+docker compose logs -f backend
+
+# Detener los contenedores conservando datos, modelos y base de datos
+docker compose down
+
+# Actualizar tras un git pull (modo CPU)
+git pull && docker compose up --build -d
+
+# Actualizar tras un git pull (modo GPU NVIDIA)
+git pull && docker compose -f docker-compose.yml -f docker-compose.cuda.yml up --build -d
+
+# Detener y eliminar también los volúmenes persistentes (borra canciones, caché y MongoDB)
+docker compose down -v
+```
+
+---
+
+## Instalación local manual (CPU)
 
 ```bash
 # 1. Clonar el repositorio
@@ -175,9 +272,22 @@ Puedes configurar el tutor con cualquiera de estos proveedores desde **Ajustes �
 
 ### Seguridad de las API Keys
 - Al guardar una API key desde la interfaz web, el frontend la envía al backend y **no la guarda en `localStorage`**.
-- El backend cifra cada clave con **Fernet** (`AES-128-CBC + HMAC-SHA256`) antes de escribirla en `~/.cache/music_tutor/settings.json` (permisos `0600`).
-- La clave de cifrado se toma de `MUSIC_TUTOR_SECRET_KEY` (si está definida) o se genera automáticamente en `~/.cache/music_tutor/.secret.key` (permisos `0600`).
+- El backend cifra cada clave con **Fernet** (`AES-128-CBC + HMAC-SHA256`) antes de escribirla en `<CACHE_DIR>/settings.json` (permisos `0600`, por defecto `.cache/music_tutor/settings.json` en local o `/data/cache/settings.json` en Docker).
+- La clave de cifrado se toma de `MUSIC_TUTOR_SECRET_KEY` (si está definida) o se genera automáticamente en `<CACHE_DIR>/.secret.key` (permisos `0600`).
 - Los endpoints `GET/PUT /api/v1/settings` **nunca exponen claves en texto plano**; solo devuelven si está configurada y una pista enmascarada (p. ej. `sk-a…9f2c`).
+
+### Variables de entorno
+
+| Variable | Por defecto | Descripción |
+| :--- | :--- | :--- |
+| `APP_PORT` | `8080` | Puerto del host expuesto por Nginx en Docker Compose |
+| `MONGODB_URI` | *(vacío)* | URI de MongoDB (p. ej. `mongodb://mongo:27017`). Si se omite, usa almacenamiento local en disco |
+| `MONGODB_DB` | `music_ai_tutor` | Nombre de la base de datos en MongoDB |
+| `CORS_ORIGINS` | `localhost:5173,3000` | Orígenes CORS permitidos separados por coma, o `*` |
+| `MUSIC_TUTOR_SECRET_KEY` | *(autogenerada)* | Clave maestra para cifrar las API keys guardadas en `settings.json` |
+| `MUSIC_TUTOR_CACHE_DIR` | `.cache/music_tutor` | Directorio de caché para stems, modelos y ajustes (`/data/cache` en Docker) |
+| `HF_HUB_OFFLINE` | `0` | Ponlo en `1` para ejecutar análisis offline usando modelos ya descargados |
+| `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `CUSTOM_LLM_API_KEY` | *(vacío)* | Claves de respaldo por entorno para cada proveedor LLM |
 
 ---
 
@@ -191,20 +301,26 @@ Puedes configurar el tutor con cualquiera de estos proveedores desde **Ajustes �
 
 Endpoints principales (`/api/v1`):
 - `GET /` — Metadatos de descubrimiento de la API
-- `GET /api/v1/health` — Estado del backend, hardware detectado (`cuda`/`cpu`, `gpu_name`), perfil activo y disponibilidad del LLM
+- `GET /api/v1/health` — Estado del backend, hardware detectado (`cuda`/`cpu`, `gpu_name`), backend de almacenamiento (`local`/`mongodb`), perfil activo y disponibilidad del LLM
 - `GET /api/v1/settings` — Configuración actual (perfil, dispositivo, proveedor/modelo LLM y estado enmascarado de claves)
 - `PUT /api/v1/settings` — Actualizar perfil (`fast`/`max`), dispositivo (`auto`/`cuda`/`cpu`), proveedor LLM y guardar/borrar API keys cifradas
-- `GET /api/v1/songs` — Listado de canciones guardadas (`SongSummary[]`)
-- `POST /api/v1/songs` — Subida de audio y encolado de análisis (`202 Accepted`, admite `chord_backend`, `override_key` y `profile`)
-- `GET /api/v1/songs/{song_id}/status` — Estado del análisis en segundo plano (`JobStatus`)
-- `GET /api/v1/songs/{song_id}` — Análisis armónico completo por compás (`SongAnalysis`)
+- `GET /api/v1/songs` — Listado de canciones guardadas (`SongSummary[]`, filtrable por `category` y `project_id`)
+- `POST /api/v1/songs` — Subida de audio y encolado de análisis (`202 Accepted`, admite `chord_backend`, `override_key`, `profile`, `category` y `project_id`)
+- `GET /api/v1/songs/{song_id}/status` — Estado y progreso por etapas del análisis en segundo plano (`JobStatus`)
+- `GET /api/v1/songs/{song_id}` — Análisis armónico completo por compás con grados romanos (`SongAnalysis`)
+- `PATCH /api/v1/songs/{song_id}/meta` — Actualizar categoría (`reference`/`own`) o proyecto asociado de una canción
 - `DELETE /api/v1/songs/{song_id}` — Eliminar canción y su análisis (`204 No Content`)
 - `GET /api/v1/songs/{song_id}/audio` — Streaming de audio con soporte HTTP `Range`
+- `GET /api/v1/songs/{song_id}/stems` y `GET /api/v1/songs/{song_id}/stems/{stem_name}` — Listar y transmitir stems separados (`vocals`, `bass`, `drums`, `other`, `harmonic`)
+- `GET /api/v1/songs/{song_id}/export?format=midi|chordpro` — Exportar el análisis a MIDI o ChordPro
 - `PATCH /api/v1/songs/{song_id}/bars/{bar_number}` — Corregir acorde manual de un compás
 - `PATCH /api/v1/songs/{song_id}/key` — Sobrescribir tonalidad (re-escribe ortografía enarmónica)
-- `POST /api/v1/songs/{song_id}/chat` — Chat con el tutor armónico configurado (`TutorResponse`)
+- `GET/POST/PATCH/DELETE /api/v1/projects` — CRUD de proyectos de composición
+- `POST /api/v1/songs/{song_id}/chat` y `/chat/stream` — Chat con el tutor sobre una canción (respuesta directa o streaming SSE)
+- `POST /api/v1/chat` y `/chat/stream` — Chat general o por proyecto de composición (respuesta directa o streaming SSE)
+- `GET/DELETE /api/v1/chat/history` y `/api/v1/songs/{song_id}/chat/history` — Consultar o limpiar el historial persistente de chat
 
-Documentación interactiva (Swagger UI): **http://127.0.0.1:8000/docs**
+Documentación interactiva (Swagger UI): **http://127.0.0.1:8000/docs** (o **http://localhost:8080/docs** en Docker)
 
 ### 2. Frontend web desacoplado (React + TypeScript + Vite)
 
@@ -261,15 +377,26 @@ Incluye tests con audios WAV sintéticos, fusión armónica, desempate de relati
 ## Estructura del proyecto
 
 ```text
+Dockerfile                 # Imagen del backend FastAPI (Python 3.11 + PyTorch CPU)
+Dockerfile.cuda            # Imagen del backend FastAPI con aceleración GPU NVIDIA (CUDA 12.4)
+docker-compose.yml         # Stack completo: MongoDB + Backend (CPU) + Nginx (Frontend)
+docker-compose.cuda.yml    # Override de Compose para habilitar GPU NVIDIA en el backend
+.dockerignore
+docker/
+├── Dockerfile.nginx       # Build multi-stage del frontend React/Vite + Nginx 1.27
+└── nginx.conf             # Reverse proxy (/api/, /docs, SSE sin buffering, uploads 110 MB)
+
 src/music_tutor/
 ├── models.py              # Esquemas Pydantic (SongAnalysis, BarAnalysis, SubBarChord, KeyEstimate)
 ├── settings.py            # Configuración persistente, detección de GPU y API keys cifradas (Fernet)
-├── theory.py              # Ortografía enarmónica según tonalidad
+├── theory.py              # Ortografía enarmónica según tonalidad y grados romanos
 ├── evaluation.py          # Evaluación por raíz, calidad, extensiones y calibración de confianza
+├── exporter.py            # Exportación a MIDI y ChordPro
 ├── cache.py               # Caché local por hash SHA-256
-├── storage.py             # Persistencia local de canciones, correcciones y tonalidad manual
-├── tutor.py               # Tutor multi-LLM (Gemini, Anthropic/Claude, OpenAI, OpenRouter, DeepSeek, Custom)
-├── server.py              # Backend API REST en FastAPI (/api/v1 + /settings + cola GPU + CORS)
+├── storage.py             # Persistencia local en disco (canciones, proyectos, historial de chat)
+├── mongo_store.py         # Persistencia en MongoDB (canciones, proyectos, historial de chat)
+├── tutor.py               # Tutor multi-LLM con soporte SSE (Gemini, Claude, OpenAI, OpenRouter, DeepSeek, Custom)
+├── server.py              # Backend API REST en FastAPI (/api/v1 + /settings + /projects + SSE + cola GPU + CORS)
 ├── cli.py                 # CLI: analyze (--profile, --device), ask, chat, serve
 └── pipeline/
     ├── separation.py      # Paso 1: Demucs (htdemucs / mdx_q, salida PCM_16)
@@ -287,21 +414,11 @@ frontend/                  # Cliente web React + TypeScript + Vite (100% desacop
 └── src/
     ├── api/
     │   ├── types.ts       # Contratos TypeScript espejados del OpenAPI del backend
-    │   └── client.ts      # Cliente HTTP dinámico (Local / Remoto) para /api/v1
+    │   └── client.ts      # Cliente HTTP dinámico (Local / Remoto / Nginx proxy) para /api/v1
     ├── constants/
     │   └── music.ts       # Lista de tonalidades y prompts rápidos
     ├── i18n/              # Internacionalización ES / EN
-    ├── components/
-    │   ├── TopBar.tsx
-    │   ├── SettingsModal.tsx  # Modal de Ajustes (Local/Remoto, Ligero/Máximo, Multi-LLM cifrado)
-    │   ├── StatusBanner.tsx
-    │   ├── SongMetaBar.tsx
-    │   ├── AudioPlayerBar.tsx
-    │   ├── SectionPills.tsx
-    │   ├── BarCard.tsx
-    │   ├── BarGrid.tsx
-    │   ├── BarDetailDrawer.tsx
-    │   └── TutorChat.tsx
+    ├── components/        # TopBar, SettingsModal, AudioPlayerBar, BarGrid, BarDetailDrawer, TutorChat, etc.
     ├── App.tsx
     ├── main.tsx
     └── index.css
@@ -311,5 +428,7 @@ tests/
 ├── test_fusion.py         # Tests de fusión, acordes, tonalidad y Basic Pitch ONNX
 ├── test_tutor.py          # Tests unitarios del tutor
 ├── test_settings.py       # Tests de cifrado Fernet, /api/v1/settings, multi-LLM y perfiles
+├── test_features.py       # Tests de stems, grados romanos y exportación MIDI/ChordPro
+├── test_mongo_and_chat.py # Tests de MongoSongStore, proyectos CRUD, SSE e historial de chat
 └── test_api.py            # Tests de integración FastAPI (/api/v1 + CORS)
 ```
