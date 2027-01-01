@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Check, Copy, Send, Sparkles } from "lucide-react";
+import { Check, Copy, Send, Sparkles, Square, Volume2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SongAnalysis, UiChatMessage } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
+import {
+  extractChordProgression,
+  playProgression,
+  stopProgression,
+} from "../utils/chordSynth";
 
 interface TutorChatProps {
   analysis: SongAnalysis | null;
@@ -27,7 +32,14 @@ export function TutorChat({
   const { t } = useI18n();
   const [input, setInput] = useState("");
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [playingMsgIdx, setPlayingMsgIdx] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopProgression();
+    };
+  }, []);
 
   useEffect(() => {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -134,27 +146,60 @@ export function TutorChat({
                       <span className="streaming-cursor" aria-hidden="true" />
                     )}
                   </div>
-                  {!(isStreamingModel && idx === messages.length - 1) && (
-                    <div className="msg-actions">
-                      <button
-                        type="button"
-                        className="msg-copy-btn"
-                        onClick={() => void handleCopy(msg.content, idx)}
-                      >
-                        {copiedIdx === idx ? (
-                          <>
-                            <Check size={13} aria-hidden="true" />
-                            <span>{t.copiedAnswer}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={13} aria-hidden="true" />
-                            <span>{t.copyAnswer}</span>
-                          </>
+                  {!(isStreamingModel && idx === messages.length - 1) && (() => {
+                    const prog = extractChordProgression(msg.content);
+                    const isPlayingThis = playingMsgIdx === idx;
+                    return (
+                      <div className="msg-actions">
+                        {prog.length >= 2 && (
+                          <button
+                            type="button"
+                            className={`msg-copy-btn msg-play-btn${isPlayingThis ? " active" : ""}`}
+                            onClick={() => {
+                              if (isPlayingThis) {
+                                stopProgression();
+                                setPlayingMsgIdx(null);
+                              } else {
+                                setPlayingMsgIdx(idx);
+                                playProgression(prog, 0.9, (step) => {
+                                  if (step === null) setPlayingMsgIdx(null);
+                                });
+                              }
+                            }}
+                          >
+                            {isPlayingThis ? (
+                              <>
+                                <Square size={12} aria-hidden="true" />
+                                <span>{t.stopProgression}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 size={13} aria-hidden="true" />
+                                <span>{t.playProgression(prog.join(" → "))}</span>
+                              </>
+                            )}
+                          </button>
                         )}
-                      </button>
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          className="msg-copy-btn"
+                          onClick={() => void handleCopy(msg.content, idx)}
+                        >
+                          {copiedIdx === idx ? (
+                            <>
+                              <Check size={13} aria-hidden="true" />
+                              <span>{t.copiedAnswer}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} aria-hidden="true" />
+                              <span>{t.copyAnswer}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

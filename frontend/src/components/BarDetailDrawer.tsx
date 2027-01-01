@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, MessageSquare, Pencil, RotateCcw, X } from "lucide-react";
+import { Check, MessageSquare, Pencil, RotateCcw, Volume2, X } from "lucide-react";
 import type { BarAnalysis } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
+import { playChord } from "../utils/chordSynth";
 
 interface BarDetailDrawerProps {
   bar: BarAnalysis;
@@ -94,6 +95,16 @@ export function BarDetailDrawer({
         </div>
 
         <div className="bar-detail-actions">
+          <button
+            type="button"
+            className="btn-secondary-sm"
+            title={t.listenChord}
+            onClick={() => playChord(activeChord)}
+          >
+            <Volume2 size={14} aria-hidden="true" />
+            <span>{t.listenChord}</span>
+          </button>
+
           <button
             type="button"
             className="btn-secondary-sm"

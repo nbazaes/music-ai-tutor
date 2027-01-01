@@ -1,5 +1,6 @@
 import type {
   AnalysisProfile,
+  ChatHistoryResponse,
   ChatRequest,
   ChordBackend,
   CompositionProject,
@@ -262,6 +263,28 @@ export function sendChatMessage(songId: string, payload: ChatRequest): Promise<T
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+}
+
+export function getSongChatHistory(songId: string): Promise<ChatHistoryResponse> {
+  return requestJson<ChatHistoryResponse>(`/songs/${encodeURIComponent(songId)}/chat/history`);
+}
+
+export async function clearSongChatHistory(songId: string): Promise<void> {
+  await fetch(`${getApiV1()}/songs/${encodeURIComponent(songId)}/chat/history`, {
+    method: "DELETE",
+  });
+}
+
+export function getGeneralChatHistory(projectId?: string | null): Promise<ChatHistoryResponse> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+  return requestJson<ChatHistoryResponse>(`/chat/history${qs}`);
+}
+
+export async function clearGeneralChatHistory(projectId?: string | null): Promise<void> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+  await fetch(`${getApiV1()}/chat/history${qs}`, {
+    method: "DELETE",
   });
 }
 

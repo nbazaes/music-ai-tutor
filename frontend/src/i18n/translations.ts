@@ -301,6 +301,9 @@ export const TRANSLATIONS = {
     exportLeadSheet: "Hoja de acordes (.txt)",
     exportJson: "Análisis JSON (.json)",
     measureLabel: (n: number) => `Compás ${n}`,
+    listenChord: "Escuchar acorde",
+    playProgression: (chords: string) => `Escuchar: ${chords}`,
+    stopProgression: "Detener",
   },
 
   en: {
@@ -595,6 +598,9 @@ export const TRANSLATIONS = {
     exportLeadSheet: "Lead sheet (.txt)",
     exportJson: "Analysis JSON (.json)",
     measureLabel: (n: number) => `Bar ${n}`,
+    listenChord: "Audition chord",
+    playProgression: (chords: string) => `Play: ${chords}`,
+    stopProgression: "Stop",
   },
 } as const;
 

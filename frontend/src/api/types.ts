@@ -93,6 +93,8 @@ export interface JobStatus {
   filename: string;
   status: JobState;
   progress: string;
+  progress_pct?: number;
+  stage?: string | null;
   error: string | null;
   category: SongCategory;
   project_id: string | null;
@@ -231,4 +233,9 @@ export interface TutorResponse {
   model: string;
   bar_range: [number, number] | null;
   uncertain_bars: number[];
+}
+
+export interface ChatHistoryResponse {
+  scope_id: string;
+  messages: ChatMessage[];
 }

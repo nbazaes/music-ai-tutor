@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  clearGeneralChatHistory,
+  clearSongChatHistory,
   createProject,
   deleteProject,
   deleteSong,
   getConnectionConfig,
+  getGeneralChatHistory,
   getHealth,
   getSettings,
   getSongAnalysis,
   getSongAudioUrl,
+  getSongChatHistory,
   getSongStatus,
   getSongStems,
   listProjects,
@@ -68,6 +72,7 @@ export function App() {
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
+  const [statusProgressPct, setStatusProgressPct] = useState<number | null>(null);
 
   const [startBar, setStartBar] = useState<number | null>(null);
   const [endBar, setEndBar] = useState<number | null>(null);
@@ -175,6 +180,22 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    void getGeneralChatHistory(soloProjectId)
+      .then((res) => {
+        if (!cancelled) {
+          setSoloChatMessages(res.messages);
+        }
+      })
+      .catch(() => {
+        // ignore if backend unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, soloProjectId]);
+
   const pollStatus = useCallback(
     (songId: string, onReady: (id: string) => Promise<void>) => {
       stopPolling();
@@ -184,16 +205,19 @@ export function App() {
           if (st.status === "ready") {
             stopPolling();
             setStatusMessage(null);
+            setStatusProgressPct(null);
             setStatusIsError(false);
             await refreshSongs();
             await onReady(songId);
           } else if (st.status === "error") {
             stopPolling();
             setStatusMessage(`Error: ${st.error || st.progress}`);
+            setStatusProgressPct(null);
             setStatusIsError(true);
             await refreshSongs();
           } else {
             setStatusMessage(`${st.filename}: ${st.progress || st.status}`);
+            setStatusProgressPct(typeof st.progress_pct === "number" ? st.progress_pct : null);
             setStatusIsError(false);
           }
         } catch {
@@ -218,23 +242,28 @@ export function App() {
       setChatMessages([]);
 
       try {
-        const [data, stemsRes] = await Promise.all([
+        const [data, stemsRes, historyRes] = await Promise.all([
           getSongAnalysis(songId),
           getSongStems(songId).catch(() => ({ available: false, stems: [] as StemName[] })),
+          getSongChatHistory(songId).catch(() => ({ scope_id: `song:${songId}`, messages: [] })),
         ]);
         setAnalysis(data);
         setAvailableStems(stemsRes.available ? stemsRes.stems : []);
+        setChatMessages(historyRes.messages);
         setStatusMessage(null);
+        setStatusProgressPct(null);
         setStatusIsError(false);
         setView("studio");
       } catch (err) {
         setAnalysis(null);
         if (err instanceof ApiError && err.status === 404) {
           setStatusMessage(t.analyzingOrError);
+          setStatusProgressPct(null);
           setStatusIsError(false);
           pollStatus(songId, loadSong);
         } else {
           setStatusMessage(err instanceof Error ? err.message : t.loadError);
+          setStatusProgressPct(null);
           setStatusIsError(true);
         }
       }
@@ -252,6 +281,7 @@ export function App() {
       },
     ) => {
       setStatusMessage(t.uploadingFile(file.name));
+      setStatusProgressPct(5);
       setStatusIsError(false);
       try {
         const job = await uploadSong(file, {
@@ -267,12 +297,14 @@ export function App() {
         } else {
           setAnalysis(null);
           setStatusMessage(`${job.filename}: ${job.progress}`);
+          setStatusProgressPct(typeof job.progress_pct === "number" ? job.progress_pct : 5);
           pollStatus(job.song_id, loadSong);
         }
       } catch (err) {
         setStatusMessage(
           err instanceof Error ? t.uploadError(err.message) : t.uploadError(""),
         );
+        setStatusProgressPct(null);
         setStatusIsError(true);
       }
     },
@@ -582,7 +614,11 @@ export function App() {
         onDeleteSong={(id) => void handleDeleteSong(id)}
       />
 
-      <StatusBanner message={statusMessage} isError={statusIsError} />
+      <StatusBanner
+        message={statusMessage}
+        isError={statusIsError}
+        progressPct={statusProgressPct}
+      />
 
       {view === "menu" && (
         <main className="view-container">
@@ -641,7 +677,10 @@ export function App() {
             onSelectProject={setSoloProjectId}
             onToggleIncludeOwnSongs={setSoloIncludeOwnSongs}
             onSend={handleSendSoloChat}
-            onReset={() => setSoloChatMessages([])}
+            onReset={() => {
+              setSoloChatMessages([]);
+              void clearGeneralChatHistory(soloProjectId).catch(() => {});
+            }}
           />
         </main>
       )}
@@ -706,7 +745,12 @@ export function App() {
             messages={chatMessages}
             sending={chatSending}
             onSend={handleSendChat}
-            onReset={() => setChatMessages([])}
+            onReset={() => {
+              setChatMessages([]);
+              if (selectedSongId) {
+                void clearSongChatHistory(selectedSongId).catch(() => {});
+              }
+            }}
           />
         </main>
       )}
