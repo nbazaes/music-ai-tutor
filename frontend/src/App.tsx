@@ -40,6 +40,7 @@ import type {
   UiChatMessage,
   UpdateSongMetaRequest,
 } from "./api/types";
+import { AnalysisModal, type ActiveAnalysisState } from "./components/AnalysisModal";
 import { AudioPlayerBar, type SelectionBounds } from "./components/AudioPlayerBar";
 import { BarDetailDrawer } from "./components/BarDetailDrawer";
 import { BarGrid } from "./components/BarGrid";
@@ -72,7 +73,8 @@ export function App() {
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
-  const [statusProgressPct, setStatusProgressPct] = useState<number | null>(null);
+  const [activeAnalysis, setActiveAnalysis] = useState<ActiveAnalysisState | null>(null);
+  const [analysisMinimized, setAnalysisMinimized] = useState(false);
 
   const [startBar, setStartBar] = useState<number | null>(null);
   const [endBar, setEndBar] = useState<number | null>(null);
@@ -145,6 +147,9 @@ export function App() {
       setSongs([]);
       setChatMessages([]);
       setStatusMessage(null);
+      setStatusIsError(false);
+      setActiveAnalysis(null);
+      setAnalysisMinimized(false);
       setView((prev) => (prev === "studio" ? "menu" : prev));
     },
     [stopPolling],
@@ -204,21 +209,35 @@ export function App() {
           const st = await getSongStatus(songId);
           if (st.status === "ready") {
             stopPolling();
+            setActiveAnalysis(null);
+            setAnalysisMinimized(false);
             setStatusMessage(null);
-            setStatusProgressPct(null);
             setStatusIsError(false);
             await refreshSongs();
             await onReady(songId);
           } else if (st.status === "error") {
             stopPolling();
-            setStatusMessage(`Error: ${st.error || st.progress}`);
-            setStatusProgressPct(null);
-            setStatusIsError(true);
+            setActiveAnalysis((prev) => ({
+              songId,
+              filename: st.filename,
+              message: st.error || st.progress,
+              progressPct: null,
+              stage: "error",
+              isError: true,
+              startedAt: prev?.startedAt ?? Date.now(),
+            }));
             await refreshSongs();
           } else {
-            setStatusMessage(`${st.filename}: ${st.progress || st.status}`);
-            setStatusProgressPct(typeof st.progress_pct === "number" ? st.progress_pct : null);
-            setStatusIsError(false);
+            setActiveAnalysis((prev) => ({
+              songId,
+              filename: st.filename,
+              message: st.progress || st.status,
+              progressPct:
+                typeof st.progress_pct === "number" ? st.progress_pct : prev?.progressPct ?? null,
+              stage: st.stage ?? prev?.stage ?? null,
+              isError: false,
+              startedAt: prev?.startedAt ?? Date.now(),
+            }));
           }
         } catch {
           // retry on next tick
@@ -230,7 +249,6 @@ export function App() {
 
   const loadSong = useCallback(
     async (songId: string) => {
-      stopPolling();
       setLoopActive(false);
       setSelectedSongId(songId);
       setStartBar(null);
@@ -251,24 +269,31 @@ export function App() {
         setAvailableStems(stemsRes.available ? stemsRes.stems : []);
         setChatMessages(historyRes.messages);
         setStatusMessage(null);
-        setStatusProgressPct(null);
         setStatusIsError(false);
         setView("studio");
       } catch (err) {
         setAnalysis(null);
         if (err instanceof ApiError && err.status === 404) {
-          setStatusMessage(t.analyzingOrError);
-          setStatusProgressPct(null);
-          setStatusIsError(false);
+          const matching = songs.find((s) => s.song_id === songId);
+          setAnalysisMinimized(false);
+          setActiveAnalysis({
+            songId,
+            filename: matching?.filename ?? songId,
+            message: matching?.progress || t.analyzingOrError,
+            progressPct:
+              typeof matching?.progress_pct === "number" ? matching.progress_pct : 10,
+            stage: matching?.stage ?? "starting",
+            isError: false,
+            startedAt: Date.now(),
+          });
           pollStatus(songId, loadSong);
         } else {
           setStatusMessage(err instanceof Error ? err.message : t.loadError);
-          setStatusProgressPct(null);
           setStatusIsError(true);
         }
       }
     },
-    [pollStatus, stopPolling, t.analyzingOrError, t.loadError],
+    [pollStatus, songs, t.analyzingOrError, t.loadError],
   );
 
   const handleUploadFile = useCallback(
@@ -280,9 +305,18 @@ export function App() {
         projectId?: string | null;
       },
     ) => {
-      setStatusMessage(t.uploadingFile(file.name));
-      setStatusProgressPct(5);
+      setStatusMessage(null);
       setStatusIsError(false);
+      setAnalysisMinimized(false);
+      setActiveAnalysis({
+        songId: null,
+        filename: file.name,
+        message: t.uploadingFile(file.name),
+        progressPct: 5,
+        stage: "uploading",
+        isError: false,
+        startedAt: Date.now(),
+      });
       try {
         const job = await uploadSong(file, {
           profile: settings?.analysis_profile,
@@ -293,19 +327,31 @@ export function App() {
         await refreshSongs();
         setSelectedSongId(job.song_id);
         if (job.status === "ready") {
+          setActiveAnalysis(null);
           await loadSong(job.song_id);
         } else {
           setAnalysis(null);
-          setStatusMessage(`${job.filename}: ${job.progress}`);
-          setStatusProgressPct(typeof job.progress_pct === "number" ? job.progress_pct : 5);
+          setActiveAnalysis((prev) => ({
+            songId: job.song_id,
+            filename: job.filename,
+            message: job.progress || job.status,
+            progressPct: typeof job.progress_pct === "number" ? job.progress_pct : 5,
+            stage: job.stage ?? "queued",
+            isError: false,
+            startedAt: prev?.startedAt ?? Date.now(),
+          }));
           pollStatus(job.song_id, loadSong);
         }
       } catch (err) {
-        setStatusMessage(
-          err instanceof Error ? t.uploadError(err.message) : t.uploadError(""),
-        );
-        setStatusProgressPct(null);
-        setStatusIsError(true);
+        setActiveAnalysis((prev) => ({
+          songId: prev?.songId ?? null,
+          filename: prev?.filename ?? file.name,
+          message: err instanceof Error ? t.uploadError(err.message) : t.uploadError(""),
+          progressPct: null,
+          stage: "error",
+          isError: true,
+          startedAt: prev?.startedAt ?? Date.now(),
+        }));
       }
     },
     [loadSong, pollStatus, refreshSongs, settings?.analysis_profile, t],
@@ -354,7 +400,11 @@ export function App() {
   const handleDeleteSong = useCallback(
     async (songId: string) => {
       try {
-        stopPolling();
+        if (activeAnalysis?.songId === songId) {
+          stopPolling();
+          setActiveAnalysis(null);
+          setAnalysisMinimized(false);
+        }
         await deleteSong(songId);
         if (selectedSongId === songId) {
           setSelectedSongId(null);
@@ -373,7 +423,7 @@ export function App() {
         setStatusIsError(true);
       }
     },
-    [refreshSongs, selectedSongId, stopPolling, t.deleteError],
+    [activeAnalysis?.songId, refreshSongs, selectedSongId, stopPolling, t.deleteError],
   );
 
   const handleSelectRange = useCallback(
@@ -614,11 +664,47 @@ export function App() {
         onDeleteSong={(id) => void handleDeleteSong(id)}
       />
 
-      <StatusBanner
-        message={statusMessage}
-        isError={statusIsError}
-        progressPct={statusProgressPct}
+      <AnalysisModal
+        analysis={activeAnalysis}
+        minimized={analysisMinimized}
+        profile={settings?.analysis_profile}
+        onMinimize={() => setAnalysisMinimized(true)}
+        onCloseError={() => {
+          setActiveAnalysis(null);
+          setAnalysisMinimized(false);
+        }}
       />
+
+      {activeAnalysis && analysisMinimized ? (
+        <StatusBanner
+          message={`${activeAnalysis.filename}: ${activeAnalysis.message}`}
+          isError={activeAnalysis.isError}
+          progressPct={activeAnalysis.progressPct}
+          canExpand={!activeAnalysis.isError}
+          onExpand={() => setAnalysisMinimized(false)}
+          onDismiss={
+            activeAnalysis.isError
+              ? () => {
+                  setActiveAnalysis(null);
+                  setAnalysisMinimized(false);
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <StatusBanner
+          message={statusMessage}
+          isError={statusIsError}
+          onDismiss={
+            statusIsError
+              ? () => {
+                  setStatusMessage(null);
+                  setStatusIsError(false);
+                }
+              : undefined
+          }
+        />
+      )}
 
       {view === "menu" && (
         <main className="view-container">

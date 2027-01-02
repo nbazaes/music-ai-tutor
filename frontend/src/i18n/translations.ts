@@ -304,6 +304,27 @@ export const TRANSLATIONS = {
     listenChord: "Escuchar acorde",
     playProgression: (chords: string) => `Escuchar: ${chords}`,
     stopProgression: "Detener",
+
+    // Analysis progress modal & minimized banner
+    analysisModalTitle: "Analizando canción",
+    analysisModalErrorTitle: "Error en el análisis",
+    analysisElapsed: (time: string) => `Tiempo: ${time}`,
+    analysisMinimize: "Minimizar",
+    analysisMinimizeToTop: "Minimizar a la barra superior",
+    analysisExpand: "Ver detalle",
+    analysisClose: "Cerrar",
+    analysisBackgroundHint:
+      "Puedes minimizar esta ventana y seguir explorando la biblioteca o el tutor mientras termina el análisis.",
+    analysisStepPrepare: "Subida y preparación",
+    analysisStepPrepareDesc: "Validando audio y preparando el motor",
+    analysisStepSeparation: "Separación de pistas",
+    analysisStepSeparationDesc: "Aislando voz, bajo, batería y armonía con Demucs",
+    analysisStepStructure: "Tempo y estructura",
+    analysisStepStructureDesc: "Detectando BPM, compases y secciones musicales",
+    analysisStepHarmony: "Acordes, notas y tonalidad",
+    analysisStepHarmonyDesc: "Reconocimiento armónico y transcripción polifónica",
+    analysisStepFusion: "Fusión final del estudio",
+    analysisStepFusionDesc: "Calculando confianza por compás y guardando resultados",
   },
 
   en: {
@@ -601,6 +622,27 @@ export const TRANSLATIONS = {
     listenChord: "Audition chord",
     playProgression: (chords: string) => `Play: ${chords}`,
     stopProgression: "Stop",
+
+    // Analysis progress modal & minimized banner
+    analysisModalTitle: "Analyzing song",
+    analysisModalErrorTitle: "Analysis failed",
+    analysisElapsed: (time: string) => `Elapsed: ${time}`,
+    analysisMinimize: "Minimize",
+    analysisMinimizeToTop: "Minimize to top bar",
+    analysisExpand: "View details",
+    analysisClose: "Close",
+    analysisBackgroundHint:
+      "You can minimize this window and keep browsing the library or chatting with the tutor while analysis finishes.",
+    analysisStepPrepare: "Upload & preparation",
+    analysisStepPrepareDesc: "Validating audio and preparing the pipeline",
+    analysisStepSeparation: "Stem separation",
+    analysisStepSeparationDesc: "Isolating vocals, bass, drums, and harmony with Demucs",
+    analysisStepStructure: "Tempo & structure",
+    analysisStepStructureDesc: "Detecting BPM, downbeats, bars, and song sections",
+    analysisStepHarmony: "Chords, notes & key",
+    analysisStepHarmonyDesc: "Harmonic recognition and polyphonic note transcription",
+    analysisStepFusion: "Final bar-level fusion",
+    analysisStepFusionDesc: "Computing bar confidence and preparing the studio",
   },
 } as const;
 

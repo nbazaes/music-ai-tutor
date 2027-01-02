@@ -1,16 +1,25 @@
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, Maximize2, X } from "lucide-react";
+import { useI18n } from "../i18n/I18nContext";
 
 interface StatusBannerProps {
   message: string | null;
   isError?: boolean;
   progressPct?: number | null;
+  canExpand?: boolean;
+  onExpand?: () => void;
+  onDismiss?: () => void;
 }
 
 export function StatusBanner({
   message,
   isError = false,
   progressPct = null,
+  canExpand = false,
+  onExpand,
+  onDismiss,
 }: StatusBannerProps) {
+  const { t } = useI18n();
+
   if (!message) return null;
   const showProgress =
     !isError &&
@@ -26,10 +35,33 @@ export function StatusBanner({
         ) : (
           <Loader2 size={16} className="spin-icon" aria-hidden="true" />
         )}
-        <span>{message}</span>
-        {showProgress && (
-          <span className="status-banner-pct tabular">{Math.round(progressPct)}%</span>
-        )}
+        <span className="status-banner-text">{message}</span>
+
+        <div className="status-banner-actions">
+          {showProgress && (
+            <span className="status-banner-pct tabular">{Math.round(progressPct)}%</span>
+          )}
+          {canExpand && onExpand && !isError && (
+            <button
+              type="button"
+              className="status-banner-btn"
+              onClick={onExpand}
+            >
+              <Maximize2 size={13} aria-hidden="true" />
+              <span>{t.analysisExpand}</span>
+            </button>
+          )}
+          {isError && onDismiss && (
+            <button
+              type="button"
+              className="status-banner-dismiss"
+              aria-label={t.analysisClose}
+              onClick={onDismiss}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       {showProgress && (
