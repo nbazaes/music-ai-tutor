@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
-DEFAULT_CACHE_DIR = Path(".cache") / "music_tutor"
+
+def resolve_default_cache_dir() -> Path:
+    """Resolve the cache root from MUSIC_TUTOR_CACHE_DIR or fall back to .cache/music_tutor."""
+    configured = os.environ.get("MUSIC_TUTOR_CACHE_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    return Path(".cache") / "music_tutor"
+
+
+DEFAULT_CACHE_DIR = resolve_default_cache_dir()
 
 
 def compute_file_hash(audio_path: Path, length: int = 16) -> str:
