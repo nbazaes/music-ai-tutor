@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Check, Copy, Send, Sparkles, Square, Volume2 } from "lucide-react";
+import { Check, Copy, Send, Sparkles, Square, Volume2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SongAnalysis, UiChatMessage } from "../api/types";
@@ -16,6 +16,8 @@ interface TutorChatProps {
   endBar: number | null;
   messages: UiChatMessage[];
   sending: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onSend: (question: string) => Promise<void>;
   onReset: () => void;
 }
@@ -26,6 +28,8 @@ export function TutorChat({
   endBar,
   messages,
   sending,
+  mobileOpen = false,
+  onCloseMobile,
   onSend,
   onReset,
 }: TutorChatProps) {
@@ -89,21 +93,38 @@ export function TutorChat({
   }
 
   return (
-    <aside className="surface-card tutor-pane" aria-label={t.tutorTitle}>
+    <aside
+      className={`surface-card tutor-pane${mobileOpen ? " mobile-open" : ""}`}
+      aria-label={t.tutorTitle}
+    >
       <div className="tutor-header">
-        <div>
+        <div className="tutor-header-info">
           <h3 className="tutor-title">{t.tutorTitle}</h3>
           <span className="tutor-context-pill">{contextLabel}</span>
         </div>
 
-        <button
-          type="button"
-          className="tutor-clear-btn"
-          onClick={onReset}
-          disabled={!messages.length}
-        >
-          {t.tutorClear}
-        </button>
+        <div className="tutor-header-actions">
+          <button
+            type="button"
+            className="tutor-clear-btn"
+            onClick={onReset}
+            disabled={!messages.length}
+          >
+            {t.tutorClear}
+          </button>
+
+          {onCloseMobile && (
+            <button
+              type="button"
+              className="transport-icon-btn tutor-mobile-close"
+              aria-label={t.closeTutor}
+              title={t.closeTutor}
+              onClick={onCloseMobile}
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="tutor-prompts">

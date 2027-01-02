@@ -87,10 +87,12 @@ export function SongMetaBar({
                 className={`btn-secondary-sm export-trigger${exportOpen ? " active" : ""}`}
                 aria-expanded={exportOpen}
                 aria-haspopup="menu"
+                aria-label={t.exportBtn}
+                title={t.exportBtn}
                 onClick={() => setExportOpen((prev) => !prev)}
               >
                 <Download size={14} aria-hidden="true" />
-                <span>{t.exportBtn}</span>
+                <span className="export-btn-label">{t.exportBtn}</span>
               </button>
 
               {exportOpen && (

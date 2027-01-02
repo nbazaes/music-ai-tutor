@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MessageSquareText } from "lucide-react";
 import {
   ApiError,
   clearGeneralChatHistory,
@@ -87,6 +88,7 @@ export function App() {
 
   const [chatMessages, setChatMessages] = useState<UiChatMessage[]>([]);
   const [chatSending, setChatSending] = useState(false);
+  const [mobileTutorOpen, setMobileTutorOpen] = useState(false);
 
   const [soloChatMessages, setSoloChatMessages] = useState<UiChatMessage[]>([]);
   const [soloChatSending, setSoloChatSending] = useState(false);
@@ -622,11 +624,27 @@ export function App() {
     [soloChatMessages, soloIncludeOwnSongs, soloProjectId, t.chatNetworkError],
   );
 
+  useEffect(() => {
+    if (!mobileTutorOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setMobileTutorOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mobileTutorOpen]);
+
+  useEffect(() => {
+    if (view !== "studio") {
+      setMobileTutorOpen(false);
+    }
+  }, [view]);
+
   const handleAskAboutBar = useCallback(
     (bar: BarAnalysis) => {
       const chord = bar.user_chord ?? bar.selected_chord;
       setStartBar(bar.bar);
       setEndBar(bar.bar);
+      setMobileTutorOpen(true);
       const q =
         locale === "en"
           ? `Explain bar #${bar.bar} (${chord}) in context: what is its harmonic function and how do the detected notes relate to it?`
@@ -824,12 +842,22 @@ export function App() {
             />
           </div>
 
+          {mobileTutorOpen && (
+            <div
+              className="tutor-mobile-backdrop"
+              aria-hidden="true"
+              onClick={() => setMobileTutorOpen(false)}
+            />
+          )}
+
           <TutorChat
             analysis={analysis}
             startBar={startBar}
             endBar={endBar}
             messages={chatMessages}
             sending={chatSending}
+            mobileOpen={mobileTutorOpen}
+            onCloseMobile={() => setMobileTutorOpen(false)}
             onSend={handleSendChat}
             onReset={() => {
               setChatMessages([]);
@@ -838,6 +866,22 @@ export function App() {
               }
             }}
           />
+
+          {!mobileTutorOpen && (
+            <button
+              type="button"
+              className={`tutor-fab${chatSending ? " sending" : ""}`}
+              aria-label={t.openTutor}
+              title={t.openTutor}
+              onClick={() => setMobileTutorOpen(true)}
+            >
+              <MessageSquareText size={20} aria-hidden="true" />
+              <span className="tutor-fab-label">{t.navTutor}</span>
+              {chatMessages.length > 0 && (
+                <span className="tutor-fab-badge tabular">{chatMessages.length}</span>
+              )}
+            </button>
+          )}
         </main>
       )}
     </div>

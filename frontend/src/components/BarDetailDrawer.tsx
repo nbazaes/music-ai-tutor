@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, MessageSquare, Pencil, RotateCcw, Volume2, X } from "lucide-react";
+import { Check, HelpCircle, MessageSquare, Pencil, RotateCcw, Volume2, X } from "lucide-react";
 import type { BarAnalysis } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
 import { playChord } from "../utils/chordSynth";
@@ -75,6 +75,21 @@ export function BarDetailDrawer({
     .filter((c) => c.chord !== activeChord)
     .slice(0, 4);
 
+  const isUncertain =
+    !bar.user_chord && (bar.uncertain || bar.chords.some((sc) => sc.uncertain));
+
+  const uncertaintyText = (() => {
+    if (!isUncertain) return null;
+    const topAlts = alternativeCandidates.slice(0, 2);
+    if (topAlts.length > 0) {
+      const formatted = topAlts
+        .map((c) => `${c.chord} (${Math.round(c.score * 100)}%)`)
+        .join(", ");
+      return t.uncertainDetailWithCandidates(confPct, formatted);
+    }
+    return t.uncertainDetailLowConf(confPct);
+  })();
+
   return (
     <section className="surface-card bar-detail-drawer" aria-label={t.detailTitle(bar.bar)}>
       <div className="bar-detail-header">
@@ -137,6 +152,16 @@ export function BarDetailDrawer({
           </button>
         </div>
       </div>
+
+      {isUncertain && uncertaintyText && (
+        <div className="bar-uncertain-callout" role="note">
+          <HelpCircle size={16} className="bar-uncertain-callout-icon" aria-hidden="true" />
+          <div className="bar-uncertain-callout-body">
+            <strong className="bar-uncertain-callout-title">{t.uncertainDetailTitle}</strong>
+            <span>{uncertaintyText}</span>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <form className="bar-edit-inline" onSubmit={handleSubmit}>

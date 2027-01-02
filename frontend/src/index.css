@@ -1017,11 +1017,25 @@ button:disabled {
   padding: 2px 7px;
   border-radius: var(--radius-pill);
   letter-spacing: 0.01em;
+  flex-shrink: 0;
 }
 
 .bar-flag.uncertain {
   background: var(--status-terracotta-soft);
   color: var(--status-terracotta);
+}
+
+.bar-flag.uncertain.uncertain-mark {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1;
+  border: 1px solid rgba(196, 85, 45, 0.25);
 }
 
 .bar-flag.edited {
@@ -1909,71 +1923,7 @@ button:disabled {
   }
 }
 
-/* ============================================================================
-   Responsive Breakpoints (Tablet & Mobile)
-   ============================================================================ */
-
-@media (max-width: 1100px) {
-  .workspace {
-    grid-template-columns: 1fr;
-    padding: 16px;
-  }
-
-  .tutor-pane {
-    position: static;
-    height: auto;
-    max-height: 620px;
-  }
-
-  .bar-measure {
-    flex: 0 0 calc(100% / 3);
-  }
-}
-
-@media (max-width: 720px) {
-  .topbar {
-    padding: 10px 14px;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .topbar-left {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .song-select-wrap {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .topbar-right {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .bar-measure {
-    flex: 0 0 calc(100% / 2);
-    min-width: 164px;
-  }
-
-  .bar-measure.has-split {
-    min-width: 215px;
-  }
-
-  .bar-detail-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .transport-main-row {
-    flex-wrap: wrap;
-  }
-
-  .timeline-wrap {
-    order: 3;
-    flex-basis: 100%;
-  }
-}
+/* Responsive breakpoints are consolidated at the end of this stylesheet. */
 
 /* ==========================================================================
    Settings Modal (Local/Remote, Quality Profile, Multi-LLM & Encrypted Keys)
@@ -3725,5 +3675,517 @@ button:disabled {
   border-color: var(--accent-brass);
   color: var(--bg-surface);
 }
+
+/* ============================================================================
+   Chord Uncertainty Callout, Mobile Hamburger Menu & Floating Tutor FAB
+   ============================================================================ */
+
+.bar-roman {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-uncertain-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: var(--status-terracotta-soft);
+  border: 1px solid rgba(196, 85, 45, 0.28);
+  color: #7d2c11;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.bar-uncertain-callout-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--status-terracotta);
+}
+
+.bar-uncertain-callout-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bar-uncertain-callout-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--status-terracotta);
+}
+
+/* Tutor header actions (desktop defaults) */
+.tutor-header-info {
+  min-width: 0;
+}
+
+.tutor-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tutor-mobile-close,
+.tutor-mobile-backdrop,
+.tutor-fab {
+  display: none;
+}
+
+/* TopBar hamburger button & mobile drawer (hidden on desktop) */
+.topbar-menu-toggle {
+  display: none;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-shell);
+  background: var(--bg-shell-elevated);
+  color: var(--text-shell);
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.topbar-menu-toggle:hover,
+.topbar-menu-toggle.open {
+  background: var(--bg-shell-hover);
+  border-color: #5c534b;
+}
+
+.menu-toggle-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px var(--bg-shell-elevated);
+}
+
+.mobile-menu-backdrop {
+  display: none;
+}
+
+.mobile-nav-drawer {
+  display: none;
+}
+
+/* ============================================================================
+   Consolidated Responsive Breakpoints (Tablet & Mobile Portrait)
+   ============================================================================ */
+
+@media (max-width: 1100px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    padding: 16px 16px 92px;
+  }
+
+  .bar-measure {
+    flex: 0 0 calc(100% / 3);
+  }
+
+  /* Tutor panel collapses to a floating bottom-sheet triggered by the FAB */
+  .tutor-pane {
+    display: none;
+  }
+
+  .tutor-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 75;
+    background: rgba(27, 25, 23, 0.48);
+    backdrop-filter: blur(3px);
+  }
+
+  .tutor-pane.mobile-open {
+    display: flex;
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    top: auto;
+    height: min(82dvh, 660px);
+    max-height: calc(100dvh - 28px);
+    z-index: 80;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-popover);
+    animation: fadeSlideUp 220ms var(--ease-out-expo);
+  }
+
+  .tutor-mobile-close {
+    display: inline-flex;
+  }
+
+  .tutor-fab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    position: fixed;
+    right: 16px;
+    bottom: 18px;
+    z-index: 55;
+    padding: 12px 16px;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(255, 253, 249, 0.18);
+    background: var(--accent-brass);
+    color: #ffffff;
+    font-size: 0.88rem;
+    font-weight: 700;
+    box-shadow: 0 8px 24px rgba(27, 25, 23, 0.24), 0 2px 6px rgba(200, 125, 26, 0.28);
+    transition: transform 160ms var(--ease-out-expo), background-color 140ms ease, box-shadow 160ms ease;
+  }
+
+  .tutor-fab:hover {
+    background: var(--accent-brass-hover);
+    transform: translateY(-2px);
+  }
+
+  .tutor-fab:active {
+    transform: scale(0.96);
+  }
+
+  .tutor-fab.sending {
+    box-shadow: 0 0 0 5px var(--accent-brass-ring), 0 8px 24px rgba(27, 25, 23, 0.24);
+  }
+
+  .tutor-fab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: rgba(27, 25, 23, 0.24);
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    padding: 8px 14px;
+    flex-wrap: nowrap;
+    gap: 10px;
+    min-height: 54px;
+  }
+
+  .topbar-left {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+
+  .topbar-nav,
+  .topbar-right {
+    display: none;
+  }
+
+  .topbar-menu-toggle {
+    display: inline-flex;
+  }
+
+  .mobile-menu-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    top: 54px;
+    z-index: 41;
+    background: rgba(27, 25, 23, 0.45);
+    backdrop-filter: blur(2px);
+  }
+
+  .mobile-nav-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 42;
+    padding: 12px 14px 16px;
+    background: var(--bg-shell);
+    border-bottom: 1px solid var(--border-shell);
+    box-shadow: var(--shadow-popover);
+    animation: fadeSlideDown 180ms var(--ease-out-expo);
+  }
+
+  .mobile-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mobile-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-shell-muted);
+    font-size: 0.94rem;
+    font-weight: 600;
+    text-align: left;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .mobile-nav-item:hover {
+    background: var(--bg-shell-elevated);
+    color: var(--text-shell);
+  }
+
+  .mobile-nav-item.active {
+    background: var(--bg-shell-elevated);
+    border-color: var(--border-shell);
+    color: var(--text-shell);
+  }
+
+  .mobile-nav-label {
+    flex: 1;
+  }
+
+  .mobile-nav-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-shell);
+  }
+
+  .mobile-settings-btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 720px) {
+  .brand-title {
+    font-size: 0.96rem;
+  }
+
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+
+  .workspace {
+    padding: 10px 12px 86px;
+    gap: 10px;
+  }
+
+  .studio-column {
+    gap: 10px;
+  }
+
+  /* Condensed song metadata card */
+  .song-header-card {
+    padding: 10px 12px;
+    gap: 8px;
+    border-radius: var(--radius-md);
+  }
+
+  .song-header-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .song-title-group {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .song-title-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .song-filename {
+    font-size: 0.96rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .export-trigger {
+    padding: 6px 8px;
+    flex-shrink: 0;
+  }
+
+  .export-btn-label {
+    display: none;
+  }
+
+  .meta-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 1px;
+    scrollbar-width: none;
+  }
+
+  .meta-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .meta-chip {
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .key-control {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .key-select {
+    padding: 2px 8px;
+    font-size: 0.74rem;
+  }
+
+  .relative-key-btn {
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .section-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 5px;
+    scrollbar-width: none;
+  }
+
+  .section-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .section-pill {
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* Chords as primary vertical focus */
+  .chord-stage-section {
+    gap: 6px;
+  }
+
+  .chord-stage-toolbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .chord-stage-hint {
+    display: none;
+  }
+
+  .chord-stage-counter {
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .chord-rail {
+    padding: 6px 2px 10px;
+  }
+
+  .bar-measure {
+    flex: 0 0 50%;
+    min-width: 162px;
+    padding: 0 7px;
+  }
+
+  .bar-measure.has-split {
+    flex: 0 0 78%;
+    min-width: 226px;
+  }
+
+  .bar-card {
+    min-height: clamp(168px, 30dvh, 236px);
+    padding: 14px 12px;
+  }
+
+  .bar-card.split {
+    padding: 12px 9px;
+  }
+
+  .bar-chord-main {
+    font-size: 2.05rem;
+  }
+
+  .bar-card.split .bar-chord-main {
+    font-size: 1.48rem;
+  }
+
+  .bar-detail-drawer {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .bar-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Compact audio transport dock */
+  .transport-dock {
+    padding: 10px 12px;
+    gap: 8px;
+    border-radius: var(--radius-md);
+  }
+
+  .transport-main-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .timeline-wrap {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .transport-secondary-row {
+    gap: 8px;
+  }
+
+  .transport-selection-label {
+    font-size: 0.74rem;
+  }
+
+  /* Mobile Tutor bottom-sheet & FAB */
+  .tutor-pane.mobile-open {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    height: min(85dvh, 640px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .tutor-fab {
+    right: 14px;
+    bottom: 14px;
+    padding: 11px 15px;
+    font-size: 0.84rem;
+  }
+}
+
 
 

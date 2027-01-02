@@ -325,6 +325,18 @@ export const TRANSLATIONS = {
     analysisStepHarmonyDesc: "Reconocimiento armónico y transcripción polifónica",
     analysisStepFusion: "Fusión final del estudio",
     analysisStepFusionDesc: "Calculando confianza por compás y guardando resultados",
+
+    // Responsive menu, floating tutor & uncertainty details
+    openMenu: "Abrir menú",
+    closeMenu: "Cerrar menú",
+    openTutor: "Abrir tutor IA",
+    closeTutor: "Cerrar tutor",
+    uncertainTooltip: "Detección dudosa — abre la tarjeta para ver el motivo",
+    uncertainDetailTitle: "Detección dudosa",
+    uncertainDetailWithCandidates: (pct: number, candidates: string) =>
+      `Confianza del ${pct}%. El análisis también consideró ${candidates}. Escucha el compás y selecciona un candidato o edita el acorde si hace falta.`,
+    uncertainDetailLowConf: (pct: number) =>
+      `Confianza baja (${pct}%) por ambigüedad armónica o notas superpuestas. Escucha el compás y edita el acorde si lo consideras distinto.`,
   },
 
   en: {
@@ -643,6 +655,18 @@ export const TRANSLATIONS = {
     analysisStepHarmonyDesc: "Harmonic recognition and polyphonic note transcription",
     analysisStepFusion: "Final bar-level fusion",
     analysisStepFusionDesc: "Computing bar confidence and preparing the studio",
+
+    // Responsive menu, floating tutor & uncertainty details
+    openMenu: "Open menu",
+    closeMenu: "Close menu",
+    openTutor: "Open AI tutor",
+    closeTutor: "Close tutor",
+    uncertainTooltip: "Uncertain detection — open card to see why",
+    uncertainDetailTitle: "Uncertain detection",
+    uncertainDetailWithCandidates: (pct: number, candidates: string) =>
+      `${pct}% confidence. The analyzer also considered ${candidates}. Listen to the bar and pick a candidate or edit the chord if needed.`,
+    uncertainDetailLowConf: (pct: number) =>
+      `Low confidence (${pct}%) due to harmonic ambiguity or overlapping notes. Listen to the bar and edit the chord if it sounds different.`,
   },
 } as const;
 

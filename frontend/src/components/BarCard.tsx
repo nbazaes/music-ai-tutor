@@ -65,7 +65,13 @@ export function BarCard({
         {edited ? (
           <span className="bar-flag edited">{t.editedBadge}</span>
         ) : uncertain ? (
-          <span className="bar-flag uncertain">{t.uncertainBadge}</span>
+          <span
+            className="bar-flag uncertain uncertain-mark"
+            title={t.uncertainTooltip}
+            aria-label={t.uncertainBadge}
+          >
+            ?
+          </span>
         ) : null}
       </div>
 

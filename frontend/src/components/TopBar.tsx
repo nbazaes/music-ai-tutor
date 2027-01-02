@@ -1,4 +1,5 @@
-import { Home, Library, MessageSquareText, Music2, Settings, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Home, Library, Menu, MessageSquareText, Music2, Settings, Upload, X } from "lucide-react";
 import type { ConnectionConfig, HealthResponse } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
 import type { AppView } from "./EntryMenu";
@@ -25,6 +26,26 @@ export function TopBar({
   onOpenSettings,
 }: TopBarProps) {
   const { locale, setLocale, t } = useI18n();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    function handleOutsideClick(event: MouseEvent) {
+      if (headerRef.current && !headerRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleOutsideClick);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, [menuOpen]);
 
   let statusClass = "status-dot";
   if (healthError) {
@@ -34,13 +55,31 @@ export function TopBar({
     statusClass = ready ? "status-dot ok" : "status-dot warn";
   }
 
+  function handleNav(view: AppView) {
+    onNavigate(view);
+    setMenuOpen(false);
+  }
+
+  function handleOpenSettings() {
+    setMenuOpen(false);
+    onOpenSettings();
+  }
+
+  const navItems: { id: AppView; label: string; icon: typeof Home; count?: number }[] = [
+    { id: "menu", label: t.navHome, icon: Home },
+    { id: "upload", label: t.navUpload, icon: Upload },
+    { id: "library", label: t.navLibrary, icon: Library, count: songsCount },
+    { id: "tutor", label: t.navTutor, icon: MessageSquareText },
+    ...(hasActiveSong ? [{ id: "studio" as AppView, label: t.navStudio, icon: Music2 }] : []),
+  ];
+
   return (
-    <header className="topbar">
+    <header ref={headerRef} className="topbar">
       <div className="topbar-left">
         <button
           type="button"
           className="brand brand-btn"
-          onClick={() => onNavigate("menu")}
+          onClick={() => handleNav("menu")}
           title={t.navHome}
         >
           <span className="brand-mark" aria-hidden="true">
@@ -55,58 +94,21 @@ export function TopBar({
         </button>
 
         <nav className="topbar-nav" aria-label="Modos">
-          <button
-            type="button"
-            className={`nav-pill${activeView === "menu" ? " active" : ""}`}
-            aria-current={activeView === "menu" ? "page" : undefined}
-            onClick={() => onNavigate("menu")}
-          >
-            <Home size={14} aria-hidden="true" />
-            <span>{t.navHome}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-pill${activeView === "upload" ? " active" : ""}`}
-            aria-current={activeView === "upload" ? "page" : undefined}
-            onClick={() => onNavigate("upload")}
-          >
-            <Upload size={14} aria-hidden="true" />
-            <span>{t.navUpload}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-pill${activeView === "library" ? " active" : ""}`}
-            aria-current={activeView === "library" ? "page" : undefined}
-            onClick={() => onNavigate("library")}
-          >
-            <Library size={14} aria-hidden="true" />
-            <span>{t.navLibrary}</span>
-            {songsCount > 0 && <span className="nav-count tabular">{songsCount}</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-pill${activeView === "tutor" ? " active" : ""}`}
-            aria-current={activeView === "tutor" ? "page" : undefined}
-            onClick={() => onNavigate("tutor")}
-          >
-            <MessageSquareText size={14} aria-hidden="true" />
-            <span>{t.navTutor}</span>
-          </button>
-
-          {hasActiveSong && (
+          {navItems.map(({ id, label, icon: Icon, count }) => (
             <button
+              key={id}
               type="button"
-              className={`nav-pill${activeView === "studio" ? " active" : ""}`}
-              aria-current={activeView === "studio" ? "page" : undefined}
-              onClick={() => onNavigate("studio")}
+              className={`nav-pill${activeView === id ? " active" : ""}`}
+              aria-current={activeView === id ? "page" : undefined}
+              onClick={() => handleNav(id)}
             >
-              <Music2 size={14} aria-hidden="true" />
-              <span>{t.navStudio}</span>
+              <Icon size={14} aria-hidden="true" />
+              <span>{label}</span>
+              {typeof count === "number" && count > 0 && (
+                <span className="nav-count tabular">{count}</span>
+              )}
             </button>
-          )}
+          ))}
         </nav>
       </div>
 
@@ -134,7 +136,7 @@ export function TopBar({
           type="button"
           className="settings-btn"
           aria-haspopup="dialog"
-          onClick={onOpenSettings}
+          onClick={handleOpenSettings}
         >
           <Settings size={15} aria-hidden="true" />
           <span>
@@ -144,6 +146,82 @@ export function TopBar({
           <span className={statusClass} aria-hidden="true" />
         </button>
       </div>
+
+      <button
+        type="button"
+        className={`topbar-menu-toggle${menuOpen ? " open" : ""}`}
+        aria-expanded={menuOpen}
+        aria-controls="mobile-nav-drawer"
+        aria-label={menuOpen ? t.closeMenu : t.openMenu}
+        onClick={() => setMenuOpen((prev) => !prev)}
+      >
+        {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+        {!menuOpen && <span className={`${statusClass} menu-toggle-dot`} aria-hidden="true" />}
+      </button>
+
+      {menuOpen && (
+        <>
+          <div
+            className="mobile-menu-backdrop"
+            aria-hidden="true"
+            onClick={() => setMenuOpen(false)}
+          />
+          <div id="mobile-nav-drawer" className="mobile-nav-drawer">
+            <nav className="mobile-nav-list" aria-label="Modos">
+              {navItems.map(({ id, label, icon: Icon, count }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`mobile-nav-item${activeView === id ? " active" : ""}`}
+                  aria-current={activeView === id ? "page" : undefined}
+                  onClick={() => handleNav(id)}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  <span className="mobile-nav-label">{label}</span>
+                  {typeof count === "number" && count > 0 && (
+                    <span className="nav-count tabular">{count}</span>
+                  )}
+                </button>
+              ))}
+            </nav>
+
+            <div className="mobile-nav-footer">
+              <div className="locale-switch" role="group" aria-label={t.languageLabel}>
+                <button
+                  type="button"
+                  className={`locale-btn${locale === "es" ? " active" : ""}`}
+                  aria-pressed={locale === "es"}
+                  onClick={() => setLocale("es")}
+                >
+                  ES
+                </button>
+                <button
+                  type="button"
+                  className={`locale-btn${locale === "en" ? " active" : ""}`}
+                  aria-pressed={locale === "en"}
+                  onClick={() => setLocale("en")}
+                >
+                  EN
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="settings-btn mobile-settings-btn"
+                aria-haspopup="dialog"
+                onClick={handleOpenSettings}
+              >
+                <Settings size={15} aria-hidden="true" />
+                <span>
+                  {t.settings}
+                  {connection.mode === "remote" ? " · Remoto" : ""}
+                </span>
+                <span className={statusClass} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </header>
   );
 }

@@ -159,8 +159,8 @@ export function BarGrid({
           <span className="chord-stage-counter tabular">
             {t.barCounter(activeBarNum, bars.length)}
           </span>
-          <span>·</span>
-          <span>{t.clickToInspectHint}</span>
+          <span className="chord-stage-hint" aria-hidden="true">·</span>
+          <span className="chord-stage-hint">{t.clickToInspectHint}</span>
         </div>
 
         <div className="chord-stage-actions">
