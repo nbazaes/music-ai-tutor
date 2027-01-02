@@ -14,6 +14,11 @@ import {
 import { getSongStemUrl } from "../api/client";
 import type { BarAnalysis, StemName } from "../api/types";
 import { useI18n } from "../i18n/I18nContext";
+import {
+  computeStemSyncAction,
+  INITIAL_STEM_SYNC_STATE,
+  type StemSyncState,
+} from "../utils/stemSync";
 
 export interface SelectionBounds {
   start: number;
@@ -81,6 +86,7 @@ export function AudioPlayerBar({
   const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const stemRefs = useRef<Partial<Record<StemName, HTMLAudioElement | null>>>({});
+  const stemSyncRef = useRef<Partial<Record<StemName, StemSyncState>>>({});
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -115,9 +121,37 @@ export function AudioPlayerBar({
     setStemMuted(DEFAULT_STEM_MUTED);
     setSoloStem(null);
     setMixerOpen(false);
+    stemSyncRef.current = {};
   }, [audioUrl, durationHint]);
 
-  // Keep master <audio> muted when stems mixer is actively driving audio output
+  const isStemSilenced = useCallback(
+    (stem: StemName): boolean =>
+      muted ||
+      (soloStem !== null ? soloStem !== stem : stemMuted[stem]) ||
+      stemVolumes[stem] <= 0.001,
+    [muted, soloStem, stemMuted, stemVolumes],
+  );
+
+  // Apply base playbackRate whenever user changes speed
+  useEffect(() => {
+    const master = audioRef.current;
+    if (master) {
+      master.playbackRate = playbackRate;
+    }
+    for (const stem of availableStems) {
+      const el = stemRefs.current[stem];
+      if (el) {
+        el.playbackRate = playbackRate;
+      }
+      const prev = stemSyncRef.current[stem];
+      if (prev) {
+        stemSyncRef.current[stem] = { ...prev, adjusting: false };
+      }
+    }
+  }, [audioRef, availableStems, playbackRate]);
+
+  // Keep master <audio> muted when stems mixer is active, update levels, and
+  // start/pause only stems whose audible state changed (never hard-seeking already-playing stems).
   const syncStemLevelsAndMaster = useCallback(() => {
     const master = audioRef.current;
     if (master) {
@@ -125,40 +159,43 @@ export function AudioPlayerBar({
       master.playbackRate = playbackRate;
     }
 
+    const nowMs = performance.now();
     for (const stem of availableStems) {
       const el = stemRefs.current[stem];
       if (!el) continue;
-      el.playbackRate = playbackRate;
-      if (!stemsActive) {
+
+      if (!stemsActive || isStemSilenced(stem)) {
+        el.muted = true;
+        el.volume = 0;
         if (!el.paused) el.pause();
+        const prev = stemSyncRef.current[stem];
+        if (prev?.adjusting) {
+          el.playbackRate = playbackRate;
+          stemSyncRef.current[stem] = { ...prev, adjusting: false };
+        }
         continue;
       }
-      const isSilenced =
-        muted || (soloStem !== null ? soloStem !== stem : stemMuted[stem]);
-      el.volume = isSilenced ? 0 : Math.min(1, Math.max(0, stemVolumes[stem]));
-      el.muted = isSilenced;
-    }
-  }, [audioRef, availableStems, muted, playbackRate, soloStem, stemMuted, stemVolumes, stemsActive]);
 
-  useEffect(() => {
-    syncStemLevelsAndMaster();
-    const master = audioRef.current;
-    if (!master || !stemsActive) return;
+      el.muted = false;
+      el.volume = Math.min(1, Math.max(0, stemVolumes[stem]));
 
-    // Align and start stems if master is already playing when stemsActive turns on
-    for (const stem of availableStems) {
-      const el = stemRefs.current[stem];
-      if (!el) continue;
-      if (Math.abs(el.currentTime - master.currentTime) > 0.08 && el.readyState >= 1) {
-        el.currentTime = master.currentTime;
-      }
+      if (!master) continue;
       if (!master.paused && el.paused) {
+        el.playbackRate = playbackRate;
+        if (el.readyState >= 1) {
+          el.currentTime = master.currentTime;
+          stemSyncRef.current[stem] = { lastSeekAt: nowMs, adjusting: false };
+        }
         void el.play().catch(() => {});
       } else if (master.paused && !el.paused) {
         el.pause();
       }
     }
-  }, [audioRef, availableStems, stemsActive, syncStemLevelsAndMaster]);
+  }, [audioRef, availableStems, isStemSilenced, muted, playbackRate, stemVolumes, stemsActive]);
+
+  useEffect(() => {
+    syncStemLevelsAndMaster();
+  }, [syncStemLevelsAndMaster]);
 
   const syncStemsToMasterTime = useCallback(
     (forceSeek = false) => {
@@ -166,15 +203,36 @@ export function AudioPlayerBar({
       const master = audioRef.current;
       if (!master) return;
       const target = master.currentTime;
+      const nowMs = performance.now();
+
       for (const stem of availableStems) {
+        if (isStemSilenced(stem)) continue;
         const el = stemRefs.current[stem];
-        if (!el || el.readyState < 1) continue;
-        if (forceSeek || Math.abs(el.currentTime - target) > 0.09) {
-          el.currentTime = target;
+        if (!el) continue;
+        if (!forceSeek && (el.paused || master.paused)) continue;
+
+        const prevState = stemSyncRef.current[stem] ?? INITIAL_STEM_SYNC_STATE;
+        const action = computeStemSyncAction({
+          masterTime: target,
+          stemTime: el.currentTime,
+          baseRate: playbackRate,
+          nowMs,
+          forceSeek,
+          isSeeking: el.seeking,
+          readyState: el.readyState,
+          state: prevState,
+        });
+
+        stemSyncRef.current[stem] = action.nextState;
+        if (action.kind === "seek") {
+          el.playbackRate = action.playbackRate;
+          el.currentTime = action.targetTime;
+        } else if (action.kind === "rate") {
+          el.playbackRate = action.playbackRate;
         }
       }
     },
-    [audioRef, availableStems, stemsActive],
+    [audioRef, availableStems, isStemSilenced, playbackRate, stemsActive],
   );
 
   // Keyboard Space to play/pause when not focused in an input
@@ -291,11 +349,15 @@ export function AudioPlayerBar({
           setIsPlaying(true);
           if (stemsActive) {
             const target = audioRef.current?.currentTime ?? 0;
+            const nowMs = performance.now();
             for (const stem of availableStems) {
+              if (isStemSilenced(stem)) continue;
               const el = stemRefs.current[stem];
               if (!el) continue;
-              if (el.readyState >= 1 && Math.abs(el.currentTime - target) > 0.06) {
+              el.playbackRate = playbackRate;
+              if (el.readyState >= 1 && Math.abs(el.currentTime - target) > 0.04) {
                 el.currentTime = target;
+                stemSyncRef.current[stem] = { lastSeekAt: nowMs, adjusting: false };
               }
               void el.play().catch(() => {});
             }
@@ -342,13 +404,21 @@ export function AudioPlayerBar({
             onLoadedMetadata={(e) => {
               e.currentTarget.playbackRate = playbackRate;
               const master = audioRef.current;
-              if (master && stemsActive) {
+              const silenced = !stemsActive || isStemSilenced(stem);
+              e.currentTarget.muted = silenced;
+              e.currentTarget.volume = silenced
+                ? 0
+                : Math.min(1, Math.max(0, stemVolumes[stem]));
+              if (master && !silenced) {
                 e.currentTarget.currentTime = master.currentTime;
+                stemSyncRef.current[stem] = {
+                  lastSeekAt: performance.now(),
+                  adjusting: false,
+                };
                 if (!master.paused) {
                   void e.currentTarget.play().catch(() => {});
                 }
               }
-              syncStemLevelsAndMaster();
             }}
           />
         ))}
